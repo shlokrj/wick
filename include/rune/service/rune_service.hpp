@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <filesystem>
 #include <memory>
 #include <mutex>
 #include <span>
@@ -16,6 +17,10 @@
 
 namespace rune {
 
+namespace storage {
+class StorageEngine;
+}
+
 struct CollectionInfo {
   CollectionConfig config;
   std::size_t active_records;
@@ -26,16 +31,21 @@ struct DatabaseStatus {
   std::size_t collections;
   std::size_t active_records;
   std::size_t allocated_records;
+  bool persistent;
+  bool previous_shutdown_was_clean;
 };
 
 class RuneService {
  public:
-  RuneService() = default;
+  RuneService();
+  [[nodiscard]] static Result<std::unique_ptr<RuneService>> open(
+      std::filesystem::path data_directory);
+
   RuneService(const RuneService&) = delete;
   RuneService& operator=(const RuneService&) = delete;
   RuneService(RuneService&&) = delete;
   RuneService& operator=(RuneService&&) = delete;
-  ~RuneService() = default;
+  ~RuneService();
 
   [[nodiscard]] Result<CollectionInfo> create_collection(CollectionConfig config);
   [[nodiscard]] std::vector<CollectionInfo> list_collections() const;
@@ -53,12 +63,18 @@ class RuneService {
                                                           std::size_t top_k) const;
 
   [[nodiscard]] DatabaseStatus status() const;
+  [[nodiscard]] Status flush();
+  [[nodiscard]] Status close();
 
  private:
   using CollectionMap = std::unordered_map<std::string, std::unique_ptr<Collection>>;
 
+  explicit RuneService(std::unique_ptr<storage::StorageEngine> storage);
+  [[nodiscard]] Status replay_storage();
+
   mutable std::mutex mutex_;
   CollectionMap collections_;
+  std::unique_ptr<storage::StorageEngine> storage_;
 };
 
 }  // namespace rune

@@ -3,7 +3,10 @@
 #include <array>
 #include <atomic>
 #include <cstddef>
+#include <cstdint>
+#include <filesystem>
 #include <string>
+#include <system_error>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -11,6 +14,7 @@
 #include "rune/collection.hpp"
 #include "rune/error.hpp"
 #include "rune/service/rune_service.hpp"
+#include "rune/storage/storage_engine.hpp"
 #include "rune/vector/distance.hpp"
 
 namespace {
@@ -19,6 +23,29 @@ using rune::CollectionConfig;
 using rune::ErrorCode;
 using rune::RuneService;
 using rune::vector::DistanceMetric;
+
+class TempDataDirectory {
+ public:
+  TempDataDirectory()
+      : path_(std::filesystem::temp_directory_path() /
+              ("rune-service-test-" + std::to_string(next_directory_.fetch_add(1)))) {}
+
+  TempDataDirectory(const TempDataDirectory&) = delete;
+  TempDataDirectory& operator=(const TempDataDirectory&) = delete;
+
+  ~TempDataDirectory() {
+    std::error_code error;
+    std::filesystem::remove_all(path_, error);
+  }
+
+  [[nodiscard]] const std::filesystem::path& path() const noexcept { return path_; }
+
+ private:
+  static std::atomic<std::uint64_t> next_directory_;
+  std::filesystem::path path_;
+};
+
+std::atomic<std::uint64_t> TempDataDirectory::next_directory_{0};
 
 TEST(RuneServiceTest, CreatesListsAndInspectsCollectionsInNameOrder) {
   RuneService service;
@@ -176,6 +203,62 @@ TEST(RuneServiceTest, SerializesConcurrentMutationsUntilFineGrainedLockingExists
   ASSERT_TRUE(inspected);
   EXPECT_EQ(failures.load(std::memory_order_relaxed), 0U);
   EXPECT_EQ(inspected.value().active_records, kThreadCount * kRecordsPerThread);
+}
+
+TEST(RuneServiceTest, RestoresPersistentCollectionsAndRecordLifecycle) {
+  TempDataDirectory data_directory;
+  {
+    auto opened = RuneService::open(data_directory.path());
+    ASSERT_TRUE(opened);
+    const auto initial_status = opened.value()->status();
+    EXPECT_TRUE(initial_status.persistent);
+    EXPECT_TRUE(initial_status.previous_shutdown_was_clean);
+    ASSERT_TRUE(opened.value()->create_collection(
+        {.name = "papers", .dimensions = 2, .metric = DistanceMetric::kEuclidean}));
+    constexpr std::array<float, 2> kFirst{1.0F, 2.0F};
+    constexpr std::array<float, 2> kSecond{3.0F, 4.0F};
+    ASSERT_TRUE(opened.value()->insert("papers", "first", kFirst));
+    ASSERT_TRUE(opened.value()->insert("papers", "second", kSecond));
+    ASSERT_TRUE(opened.value()->delete_record("papers", "second"));
+    ASSERT_TRUE(opened.value()->flush());
+    ASSERT_TRUE(opened.value()->close());
+  }
+
+  auto reopened = RuneService::open(data_directory.path());
+
+  ASSERT_TRUE(reopened);
+  EXPECT_TRUE(reopened.value()->status().previous_shutdown_was_clean);
+  const auto first = reopened.value()->get_record("papers", "first");
+  const auto second = reopened.value()->get_record("papers", "second");
+  const auto collection = reopened.value()->get_collection("papers");
+  ASSERT_TRUE(first);
+  EXPECT_EQ(first.value().vector, (std::vector<float>{1.0F, 2.0F}));
+  ASSERT_FALSE(second);
+  EXPECT_EQ(second.error().code, ErrorCode::kRecordNotFound);
+  ASSERT_TRUE(collection);
+  EXPECT_EQ(collection.value().active_records, 1U);
+  EXPECT_EQ(collection.value().allocated_records, 2U);
+
+  constexpr std::array<float, 2> kReplacement{5.0F, 6.0F};
+  const auto reused_id = reopened.value()->insert("papers", "second", kReplacement);
+  ASSERT_FALSE(reused_id);
+  EXPECT_EQ(reused_id.error().code, ErrorCode::kDuplicateId);
+}
+
+TEST(RuneServiceTest, RejectsSemanticallyInvalidMutationHistory) {
+  TempDataDirectory data_directory;
+  auto storage = rune::storage::StorageEngine::open(data_directory.path());
+  ASSERT_TRUE(storage);
+  ASSERT_TRUE(storage.value()->create_collection(
+      {.name = "papers", .dimensions = 2, .metric = DistanceMetric::kEuclidean}));
+  ASSERT_TRUE(storage.value()->append_delete("papers", "never-inserted"));
+  ASSERT_TRUE(storage.value()->close());
+  storage.value().reset();
+
+  const auto opened = RuneService::open(data_directory.path());
+
+  ASSERT_FALSE(opened);
+  EXPECT_EQ(opened.error().code, ErrorCode::kCorruptionDetected);
 }
 
 }  // namespace

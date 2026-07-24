@@ -104,21 +104,32 @@ Result<Collection> Collection::create(CollectionConfig config) {
 
 Collection::Collection(CollectionConfig config) : config_(std::move(config)) {}
 
-Result<InternalId> Collection::insert(ExternalId external_id, std::span<const float> vector) {
+Status Collection::validate_insert(std::string_view external_id,
+                                   std::span<const float> vector) const {
   const auto id_status = validate_external_id(external_id);
   if (!id_status) {
-    return Result<InternalId>::failure(id_status.error());
+    return id_status;
   }
 
-  if (external_to_internal_.contains(external_id)) {
-    return Result<InternalId>::failure(
-        {ErrorCode::kDuplicateId, "record ID '" + external_id + "' already exists"});
+  if (external_to_internal_.contains(std::string(external_id))) {
+    return Status::failure(
+        {ErrorCode::kDuplicateId,
+         "record ID '" + std::string(external_id) + "' already exists"});
   }
 
   const auto vector_status =
       vector::validate_vector(vector, config_.dimensions, config_.metric);
   if (!vector_status) {
-    return Result<InternalId>::failure(vector_status.error());
+    return vector_status;
+  }
+
+  return Status::success();
+}
+
+Result<InternalId> Collection::insert(ExternalId external_id, std::span<const float> vector) {
+  const auto validation = validate_insert(external_id, vector);
+  if (!validation) {
+    return Result<InternalId>::failure(validation.error());
   }
 
   const InternalId internal_id{static_cast<std::uint64_t>(records_.size())};

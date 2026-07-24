@@ -33,6 +33,8 @@ class Collection {
   Collection& operator=(Collection&&) noexcept = default;
   ~Collection() = default;
 
+  [[nodiscard]] Status validate_insert(std::string_view external_id,
+                                       std::span<const float> vector) const;
   [[nodiscard]] Result<InternalId> insert(ExternalId external_id,
                                           std::span<const float> vector);
   [[nodiscard]] Result<Record> get(std::string_view external_id) const;

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <filesystem>
 #include <memory>
 #include <mutex>
 #include <span>
@@ -14,6 +15,8 @@
 #include "rune/error.hpp"
 #include "rune/record.hpp"
 #include "rune/result.hpp"
+#include "rune/storage/serializer.hpp"
+#include "rune/storage/storage_engine.hpp"
 #include "rune/types.hpp"
 
 namespace rune {
@@ -34,7 +37,68 @@ Error collection_not_found(std::string_view name) {
   };
 }
 
+Error replay_corruption(std::string_view collection, const Error& cause) {
+  return {
+      ErrorCode::kCorruptionDetected,
+      "could not replay collection '" + std::string(collection) + "': " + cause.message,
+  };
+}
+
 }  // namespace
+
+RuneService::RuneService() = default;
+
+Result<std::unique_ptr<RuneService>> RuneService::open(
+    std::filesystem::path data_directory) {
+  auto opened = storage::StorageEngine::open(std::move(data_directory));
+  if (!opened) {
+    return Result<std::unique_ptr<RuneService>>::failure(opened.error());
+  }
+
+  auto service = std::unique_ptr<RuneService>(
+      new RuneService(std::move(opened).value()));
+  const auto replay_status = service->replay_storage();
+  if (!replay_status) {
+    return Result<std::unique_ptr<RuneService>>::failure(replay_status.error());
+  }
+  return Result<std::unique_ptr<RuneService>>::success(std::move(service));
+}
+
+RuneService::RuneService(std::unique_ptr<storage::StorageEngine> storage)
+    : storage_(std::move(storage)) {}
+
+RuneService::~RuneService() {
+  static_cast<void>(close());
+}
+
+Status RuneService::replay_storage() {
+  for (auto& loaded : storage_->take_loaded_collections()) {
+    auto created = Collection::create(loaded.config);
+    if (!created) {
+      return Status::failure(replay_corruption(loaded.config.name, created.error()));
+    }
+    auto collection = std::make_unique<Collection>(std::move(created).value());
+    for (auto& mutation : loaded.mutations) {
+      if (mutation.type == storage::MutationType::kInsert) {
+        auto inserted =
+            collection->insert(std::move(mutation.external_id), mutation.vector);
+        if (!inserted) {
+          return Status::failure(
+              replay_corruption(loaded.config.name, inserted.error()));
+        }
+        continue;
+      }
+
+      const auto removed = collection->remove(mutation.external_id);
+      if (!removed) {
+        return Status::failure(
+            replay_corruption(loaded.config.name, removed.error()));
+      }
+    }
+    collections_.emplace(loaded.config.name, std::move(collection));
+  }
+  return Status::success();
+}
 
 Result<CollectionInfo> RuneService::create_collection(CollectionConfig config) {
   std::scoped_lock lock(mutex_);
@@ -51,6 +115,12 @@ Result<CollectionInfo> RuneService::create_collection(CollectionConfig config) {
 
   auto collection = std::make_unique<Collection>(std::move(created).value());
   auto info = collection_info(*collection);
+  if (storage_) {
+    const auto storage_status = storage_->create_collection(info.config);
+    if (!storage_status) {
+      return Result<CollectionInfo>::failure(storage_status.error());
+    }
+  }
   collections_.emplace(info.config.name, std::move(collection));
   return Result<CollectionInfo>::success(std::move(info));
 }
@@ -80,10 +150,17 @@ Result<CollectionInfo> RuneService::get_collection(std::string_view name) const 
 
 Status RuneService::delete_collection(std::string_view name) {
   std::scoped_lock lock(mutex_);
-  const auto erased = collections_.erase(std::string(name));
-  if (erased == 0) {
+  const auto iterator = collections_.find(std::string(name));
+  if (iterator == collections_.end()) {
     return Status::failure(collection_not_found(name));
   }
+  if (storage_) {
+    const auto storage_status = storage_->delete_collection(name);
+    if (!storage_status) {
+      return storage_status;
+    }
+  }
+  collections_.erase(iterator);
   return Status::success();
 }
 
@@ -94,7 +171,24 @@ Result<InternalId> RuneService::insert(std::string_view collection, ExternalId e
   if (iterator == collections_.end()) {
     return Result<InternalId>::failure(collection_not_found(collection));
   }
-  return iterator->second->insert(std::move(external_id), vector);
+  const auto validation = iterator->second->validate_insert(external_id, vector);
+  if (!validation) {
+    return Result<InternalId>::failure(validation.error());
+  }
+  if (storage_) {
+    const auto storage_status =
+        storage_->append_insert(collection, external_id, vector);
+    if (!storage_status) {
+      return Result<InternalId>::failure(storage_status.error());
+    }
+  }
+  auto inserted = iterator->second->insert(std::move(external_id), vector);
+  if (!inserted && storage_) {
+    return Result<InternalId>::failure(
+        {ErrorCode::kInternalError,
+         "persisted insert could not be applied to the in-memory collection"});
+  }
+  return inserted;
 }
 
 Result<Record> RuneService::get_record(std::string_view collection,
@@ -114,7 +208,23 @@ Status RuneService::delete_record(std::string_view collection,
   if (iterator == collections_.end()) {
     return Status::failure(collection_not_found(collection));
   }
-  return iterator->second->remove(external_id);
+  const auto existing = iterator->second->get(external_id);
+  if (!existing) {
+    return Status::failure(existing.error());
+  }
+  if (storage_) {
+    const auto storage_status = storage_->append_delete(collection, existing.value().external_id);
+    if (!storage_status) {
+      return storage_status;
+    }
+  }
+  const auto removed = iterator->second->remove(external_id);
+  if (!removed && storage_) {
+    return Status::failure(
+        {ErrorCode::kInternalError,
+         "persisted delete could not be applied to the in-memory collection"});
+  }
+  return removed;
 }
 
 Result<std::vector<SearchResult>> RuneService::search(std::string_view collection,
@@ -134,6 +244,9 @@ DatabaseStatus RuneService::status() const {
       .collections = collections_.size(),
       .active_records = 0,
       .allocated_records = 0,
+      .persistent = storage_ != nullptr,
+      .previous_shutdown_was_clean =
+          storage_ == nullptr || storage_->previous_shutdown_was_clean(),
   };
   for (const auto& [name, collection] : collections_) {
     static_cast<void>(name);
@@ -141,6 +254,22 @@ DatabaseStatus RuneService::status() const {
     status.allocated_records += collection->allocated_size();
   }
   return status;
+}
+
+Status RuneService::flush() {
+  std::scoped_lock lock(mutex_);
+  if (!storage_) {
+    return Status::success();
+  }
+  return storage_->flush();
+}
+
+Status RuneService::close() {
+  std::scoped_lock lock(mutex_);
+  if (!storage_) {
+    return Status::success();
+  }
+  return storage_->close();
 }
 
 }  // namespace rune
