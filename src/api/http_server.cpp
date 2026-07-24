@@ -271,7 +271,7 @@ Result<index::IndexConfig> parse_index_config(const Json& object) {
     destination = value.value();
     return Status::success();
   };
-  for (const auto [field, destination] :
+  for (const auto& [field, destination] :
        std::array<std::pair<std::string_view, std::size_t*>, 3>{
            std::pair{"m", &hnsw.m},
            std::pair{"ef_construction", &hnsw.ef_construction},
