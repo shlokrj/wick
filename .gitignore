@@ -3,6 +3,7 @@
 /build-*/
 /cmake-build-*/
 /out/
+/rune-data/
 
 # compiler and test artifacts
 *.gcda

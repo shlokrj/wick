@@ -1,11 +1,16 @@
 #include <array>
+#include <atomic>
 #include <charconv>
+#include <chrono>
+#include <csignal>
 #include <cstdlib>
+#include <filesystem>
 #include <iomanip>
 #include <iostream>
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <thread>
 #include <utility>
 
 #include "rune/api/http_server.hpp"
@@ -16,6 +21,12 @@
 #include "rune/vector/distance.hpp"
 
 namespace {
+
+volatile std::sig_atomic_t shutdown_signal = 0;
+
+void request_shutdown(int signal) {
+  shutdown_signal = signal;
+}
 
 int report_error(const rune::Error& error) {
   std::cerr << rune::to_string(error.code) << ": " << error.message << '\n';
@@ -66,7 +77,8 @@ int run_demo() {
 void print_usage(std::string_view executable) {
   std::cout << "usage:\n"
             << "  " << executable << " demo\n"
-            << "  " << executable << " serve [--host <address>] [--port <number>]\n";
+            << "  " << executable
+            << " serve [--host <address>] [--port <number>] [--data-dir <path>]\n";
 }
 
 bool parse_port(std::string_view value, int& port) {
@@ -83,6 +95,7 @@ bool parse_port(std::string_view value, int& port) {
 int run_server(int argument_count, char** arguments) {
   std::string host = "127.0.0.1";
   int port = 8080;
+  std::filesystem::path data_directory = "rune-data";
 
   for (int index = 2; index < argument_count; ++index) {
     const std::string_view argument = arguments[index];
@@ -97,16 +110,61 @@ int run_server(int argument_count, char** arguments) {
       }
       continue;
     }
+    if (argument == "--data-dir" && index + 1 < argument_count) {
+      data_directory = arguments[++index];
+      if (data_directory.empty()) {
+        std::cerr << "data directory must not be empty\n";
+        return EXIT_FAILURE;
+      }
+      continue;
+    }
 
     std::cerr << "unknown or incomplete argument: " << argument << '\n';
     return EXIT_FAILURE;
   }
 
-  rune::RuneService service;
-  rune::api::HttpServer server(service);
+  auto opened = rune::RuneService::open(data_directory);
+  if (!opened) {
+    return report_error(opened.error());
+  }
+  rune::api::HttpServer server(*opened.value());
+  if (!server.bind_to_port(host, port)) {
+    std::cerr << "failed to bind " << host << ':' << port << '\n';
+    return EXIT_FAILURE;
+  }
+  if (std::signal(SIGINT, request_shutdown) == SIG_ERR ||
+      std::signal(SIGTERM, request_shutdown) == SIG_ERR) {
+    std::cerr << "failed to install shutdown signal handlers\n";
+    return EXIT_FAILURE;
+  }
+
+  std::atomic_bool listener_finished{false};
+  std::atomic_bool listener_succeeded{false};
+  std::jthread listener([&] {
+    listener_succeeded.store(server.listen_after_bind(), std::memory_order_release);
+    listener_finished.store(true, std::memory_order_release);
+  });
   std::cout << "rune " << rune::kVersion << " listening on http://" << host << ':' << port << '\n';
-  if (!server.listen(host, port)) {
-    std::cerr << "failed to listen on " << host << ':' << port << '\n';
+  std::cout << "persistent data: " << data_directory << '\n';
+
+  while (shutdown_signal == 0 &&
+         !listener_finished.load(std::memory_order_acquire)) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(25));
+  }
+  if (shutdown_signal != 0) {
+    server.stop();
+  }
+  if (listener.joinable()) {
+    listener.join();
+  }
+
+  const auto close_status = opened.value()->close();
+  if (!close_status) {
+    return report_error(close_status.error());
+  }
+  if (shutdown_signal == 0 &&
+      !listener_succeeded.load(std::memory_order_acquire)) {
+    std::cerr << "HTTP listener stopped unexpectedly\n";
     return EXIT_FAILURE;
   }
   return EXIT_SUCCESS;

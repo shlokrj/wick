@@ -22,6 +22,7 @@ class HttpServer {
   HttpServer& operator=(HttpServer&&) = delete;
 
   [[nodiscard]] bool listen(const std::string& host, int port);
+  [[nodiscard]] bool bind_to_port(const std::string& host, int port);
   [[nodiscard]] int bind_to_any_port(const std::string& host);
   [[nodiscard]] bool listen_after_bind();
   [[nodiscard]] bool is_running() const;

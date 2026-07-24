@@ -503,7 +503,17 @@ class HttpServer::Impl {
                        {"collections", status.collections},
                        {"active_records", status.active_records},
                        {"allocated_records", status.allocated_records},
+                       {"persistent", status.persistent},
+                       {"previous_shutdown_clean", status.previous_shutdown_was_clean},
                    });
+    });
+    server_.Post("/v1/flush", [this](const httplib::Request&, httplib::Response& response) {
+      const auto flushed = service_.flush();
+      if (!flushed) {
+        respond_error(response, flushed.error());
+        return;
+      }
+      respond_json(response, httplib::StatusCode::OK_200, {{"flushed", true}});
     });
 
     server_.Post("/v1/collections",
@@ -580,6 +590,10 @@ HttpServer::~HttpServer() = default;
 
 bool HttpServer::listen(const std::string& host, int port) {
   return impl_->server_.listen(host, port);
+}
+
+bool HttpServer::bind_to_port(const std::string& host, int port) {
+  return impl_->server_.bind_to_port(host, port);
 }
 
 int HttpServer::bind_to_any_port(const std::string& host) {
