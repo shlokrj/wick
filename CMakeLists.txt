@@ -28,6 +28,7 @@ add_library(
     src/collection.cpp
     src/service/rune_service.cpp
     src/storage/serializer.cpp
+    src/storage/storage_engine.cpp
     src/vector/distance.cpp
     src/vector/validation.cpp
 )
@@ -38,6 +39,7 @@ target_include_directories(
   PUBLIC
     "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
 )
+target_link_libraries(rune_core PRIVATE nlohmann_json::nlohmann_json)
 
 rune_set_project_warnings(rune_core)
 rune_enable_sanitizers(rune_core)
@@ -73,6 +75,7 @@ if(BUILD_TESTING)
     tests/distance_test.cpp
     tests/service_test.cpp
     tests/storage/serializer_test.cpp
+    tests/storage/storage_engine_test.cpp
     tests/validation_test.cpp
     tests/version_test.cpp
   )

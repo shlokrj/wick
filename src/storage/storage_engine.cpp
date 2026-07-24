@@ -1,0 +1,765 @@
+#include "rune/storage/storage_engine.hpp"
+
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cerrno>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <fcntl.h>
+#include <filesystem>
+#include <limits>
+#include <memory>
+#include <mutex>
+#include <span>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <unistd.h>
+#include <utility>
+#include <vector>
+
+#include <sys/stat.h>
+#include <sys/types.h>
+
+#include "rune/collection.hpp"
+#include "rune/error.hpp"
+#include "rune/result.hpp"
+#include "rune/storage/serializer.hpp"
+#include "rune/types.hpp"
+#include "rune/vector/distance.hpp"
+
+namespace rune::storage {
+namespace {
+
+using Json = nlohmann::json;
+
+constexpr std::string_view kManifestFilename = "manifest.json";
+constexpr std::string_view kRecordsFilename = "records.dat";
+constexpr std::string_view kCleanMarkerFilename = ".clean-shutdown";
+constexpr std::string_view kCleanMarkerTemporaryFilename = ".clean-shutdown.tmp";
+constexpr std::size_t kMaxManifestBytes = 64U << 10U;
+
+class FileDescriptor {
+ public:
+  explicit FileDescriptor(int descriptor = -1) : descriptor_(descriptor) {}
+  FileDescriptor(const FileDescriptor&) = delete;
+  FileDescriptor& operator=(const FileDescriptor&) = delete;
+  FileDescriptor(FileDescriptor&& other) noexcept
+      : descriptor_(std::exchange(other.descriptor_, -1)) {}
+  FileDescriptor& operator=(FileDescriptor&& other) noexcept {
+    if (this != &other) {
+      reset();
+      descriptor_ = std::exchange(other.descriptor_, -1);
+    }
+    return *this;
+  }
+  ~FileDescriptor() { reset(); }
+
+  [[nodiscard]] int get() const noexcept { return descriptor_; }
+  [[nodiscard]] bool valid() const noexcept { return descriptor_ >= 0; }
+
+ private:
+  void reset() noexcept {
+    if (descriptor_ >= 0) {
+      static_cast<void>(::close(descriptor_));
+      descriptor_ = -1;
+    }
+  }
+
+  int descriptor_;
+};
+
+Error storage_error(std::string message) {
+  return {ErrorCode::kStorageError, std::move(message)};
+}
+
+Error corruption(std::string message) {
+  return {ErrorCode::kCorruptionDetected, std::move(message)};
+}
+
+std::string errno_message(std::string_view operation) {
+  return std::string(operation) + ": " + std::strerror(errno);
+}
+
+Result<FileDescriptor> open_file(const std::filesystem::path& path, int flags,
+                                 mode_t mode = 0) {
+  int descriptor = -1;
+  do {
+    descriptor = mode == 0 ? ::open(path.c_str(), flags) : ::open(path.c_str(), flags, mode);
+  } while (descriptor < 0 && errno == EINTR);
+  if (descriptor < 0) {
+    return Result<FileDescriptor>::failure(storage_error(errno_message("open failed")));
+  }
+  return Result<FileDescriptor>::success(FileDescriptor(descriptor));
+}
+
+Status write_all(int descriptor, std::span<const std::byte> bytes) {
+  std::size_t written = 0;
+  while (written < bytes.size()) {
+    const auto result =
+        ::write(descriptor, bytes.data() + written, bytes.size() - written);
+    if (result < 0 && errno == EINTR) {
+      continue;
+    }
+    if (result < 0) {
+      return Status::failure(storage_error(errno_message("write failed")));
+    }
+    if (result == 0) {
+      return Status::failure(storage_error("write made no progress"));
+    }
+    written += static_cast<std::size_t>(result);
+  }
+  return Status::success();
+}
+
+Result<std::size_t> read_at_most(int descriptor, std::span<std::byte> bytes,
+                                 std::uint64_t offset) {
+  if (offset > static_cast<std::uint64_t>(std::numeric_limits<off_t>::max())) {
+    return Result<std::size_t>::failure(storage_error("file offset exceeds platform limit"));
+  }
+
+  std::size_t read_bytes = 0;
+  while (read_bytes < bytes.size()) {
+    const auto current_offset =
+        static_cast<off_t>(offset + static_cast<std::uint64_t>(read_bytes));
+    const auto result =
+        ::pread(descriptor, bytes.data() + read_bytes, bytes.size() - read_bytes, current_offset);
+    if (result < 0 && errno == EINTR) {
+      continue;
+    }
+    if (result < 0) {
+      return Result<std::size_t>::failure(storage_error(errno_message("read failed")));
+    }
+    if (result == 0) {
+      break;
+    }
+    read_bytes += static_cast<std::size_t>(result);
+  }
+  return Result<std::size_t>::success(read_bytes);
+}
+
+Status sync_file(int descriptor) {
+  int result = -1;
+  do {
+    result = ::fsync(descriptor);
+  } while (result < 0 && errno == EINTR);
+  if (result < 0) {
+    return Status::failure(storage_error(errno_message("file sync failed")));
+  }
+  return Status::success();
+}
+
+Status sync_directory(const std::filesystem::path& path) {
+  auto directory = open_file(path, O_RDONLY | O_DIRECTORY);
+  if (!directory) {
+    return Status::failure(directory.error());
+  }
+  return sync_file(directory.value().get());
+}
+
+Status truncate_file(int descriptor, std::uint64_t size) {
+  if (size > static_cast<std::uint64_t>(std::numeric_limits<off_t>::max())) {
+    return Status::failure(storage_error("truncate size exceeds platform limit"));
+  }
+  int result = -1;
+  do {
+    result = ::ftruncate(descriptor, static_cast<off_t>(size));
+  } while (result < 0 && errno == EINTR);
+  if (result < 0) {
+    return Status::failure(storage_error(errno_message("truncate failed")));
+  }
+  return sync_file(descriptor);
+}
+
+Status write_new_file(const std::filesystem::path& path, std::span<const std::byte> bytes) {
+  auto file = open_file(path, O_WRONLY | O_CREAT | O_EXCL, 0644);
+  if (!file) {
+    return Status::failure(file.error());
+  }
+  const auto write_status = write_all(file.value().get(), bytes);
+  if (!write_status) {
+    return write_status;
+  }
+  return sync_file(file.value().get());
+}
+
+Status append_file(const std::filesystem::path& path, std::span<const std::byte> bytes) {
+  auto file = open_file(path, O_WRONLY | O_APPEND);
+  if (!file) {
+    return Status::failure(file.error());
+  }
+  const auto write_status = write_all(file.value().get(), bytes);
+  if (!write_status) {
+    return write_status;
+  }
+  return sync_file(file.value().get());
+}
+
+Result<std::vector<std::byte>> read_small_file(const std::filesystem::path& path,
+                                               std::size_t maximum_bytes) {
+  auto file = open_file(path, O_RDONLY);
+  if (!file) {
+    return Result<std::vector<std::byte>>::failure(file.error());
+  }
+  struct stat metadata {};
+  if (::fstat(file.value().get(), &metadata) != 0) {
+    return Result<std::vector<std::byte>>::failure(
+        storage_error(errno_message("file metadata read failed")));
+  }
+  if (metadata.st_size < 0 ||
+      static_cast<std::uint64_t>(metadata.st_size) > maximum_bytes) {
+    return Result<std::vector<std::byte>>::failure(
+        corruption("file size exceeds its configured limit"));
+  }
+
+  std::vector<std::byte> contents(static_cast<std::size_t>(metadata.st_size));
+  auto read = read_at_most(file.value().get(), contents, 0);
+  if (!read) {
+    return Result<std::vector<std::byte>>::failure(read.error());
+  }
+  if (read.value() != contents.size()) {
+    return Result<std::vector<std::byte>>::failure(corruption("file was truncated while reading"));
+  }
+  return Result<std::vector<std::byte>>::success(std::move(contents));
+}
+
+Status write_text_file(const std::filesystem::path& path, std::string_view text) {
+  return write_new_file(path, std::as_bytes(std::span(text)));
+}
+
+Result<vector::DistanceMetric> parse_metric(std::string_view value) {
+  if (value == "cosine") {
+    return Result<vector::DistanceMetric>::success(vector::DistanceMetric::kCosine);
+  }
+  if (value == "euclidean") {
+    return Result<vector::DistanceMetric>::success(vector::DistanceMetric::kEuclidean);
+  }
+  if (value == "dot_product") {
+    return Result<vector::DistanceMetric>::success(vector::DistanceMetric::kDotProduct);
+  }
+  return Result<vector::DistanceMetric>::failure(
+      corruption("manifest distance metric is invalid"));
+}
+
+Result<CollectionConfig> read_manifest(const std::filesystem::path& directory,
+                                       std::string_view expected_name) {
+  auto contents = read_small_file(directory / kManifestFilename, kMaxManifestBytes);
+  if (!contents) {
+    return Result<CollectionConfig>::failure(contents.error());
+  }
+  const std::string text(reinterpret_cast<const char*>(contents.value().data()),
+                         contents.value().size());
+  Json manifest = Json::parse(text, nullptr, false);
+  if (manifest.is_discarded() || !manifest.is_object()) {
+    return Result<CollectionConfig>::failure(corruption("collection manifest is not valid JSON"));
+  }
+
+  try {
+    if (!manifest.contains("format_version") ||
+        manifest.at("format_version").get<std::uint32_t>() != kManifestFormatVersion) {
+      return Result<CollectionConfig>::failure(
+          corruption("collection manifest version is unsupported"));
+    }
+    const auto name = manifest.at("name").get<std::string>();
+    if (name != expected_name) {
+      return Result<CollectionConfig>::failure(
+          corruption("collection manifest name does not match its directory"));
+    }
+    const auto dimensions_u64 = manifest.at("dimensions").get<std::uint64_t>();
+    if (dimensions_u64 > std::numeric_limits<std::size_t>::max()) {
+      return Result<CollectionConfig>::failure(
+          corruption("collection manifest dimensions exceed platform limits"));
+    }
+    const auto metric_name = manifest.at("distance_metric").get<std::string>();
+    auto metric = parse_metric(metric_name);
+    if (!metric) {
+      return Result<CollectionConfig>::failure(metric.error());
+    }
+    if (manifest.at("index").at("type").get<std::string>() != "exact") {
+      return Result<CollectionConfig>::failure(
+          corruption("collection manifest index type is unsupported"));
+    }
+
+    CollectionConfig config{
+        .name = name,
+        .dimensions = static_cast<std::size_t>(dimensions_u64),
+        .metric = metric.value(),
+    };
+    auto validated = Collection::create(config);
+    if (!validated) {
+      return Result<CollectionConfig>::failure(
+          corruption("collection manifest configuration is invalid: " +
+                     validated.error().message));
+    }
+    return Result<CollectionConfig>::success(std::move(config));
+  } catch (const Json::exception&) {
+    return Result<CollectionConfig>::failure(
+        corruption("collection manifest fields have invalid types"));
+  }
+}
+
+Json manifest_json(const CollectionConfig& config) {
+  const auto created_at = std::chrono::duration_cast<std::chrono::milliseconds>(
+                              std::chrono::system_clock::now().time_since_epoch())
+                              .count();
+  return {
+      {"format_version", kManifestFormatVersion},
+      {"name", config.name},
+      {"dimensions", config.dimensions},
+      {"distance_metric", vector::to_string(config.metric)},
+      {"index", {{"type", "exact"}}},
+      {"created_at_unix_ms", created_at},
+  };
+}
+
+Result<std::vector<Mutation>> scan_records_file(const std::filesystem::path& path,
+                                                const CollectionConfig& config) {
+  auto file = open_file(path, O_RDWR);
+  if (!file) {
+    return Result<std::vector<Mutation>>::failure(file.error());
+  }
+
+  std::array<std::byte, kRecordsFileHeaderBytes> file_header{};
+  auto file_header_read = read_at_most(file.value().get(), file_header, 0);
+  if (!file_header_read) {
+    return Result<std::vector<Mutation>>::failure(file_header_read.error());
+  }
+  if (file_header_read.value() != file_header.size()) {
+    return Result<std::vector<Mutation>>::failure(
+        corruption("records file header is truncated"));
+  }
+  const auto file_header_status = validate_records_file_header(file_header);
+  if (!file_header_status) {
+    return Result<std::vector<Mutation>>::failure(file_header_status.error());
+  }
+
+  std::vector<Mutation> mutations;
+  std::uint64_t offset = kRecordsFileHeaderBytes;
+  std::uint64_t expected_sequence = 1;
+  while (true) {
+    const std::uint64_t frame_start = offset;
+    std::array<std::byte, kMutationFrameHeaderBytes> frame_header_bytes{};
+    auto frame_header_read =
+        read_at_most(file.value().get(), frame_header_bytes, frame_start);
+    if (!frame_header_read) {
+      return Result<std::vector<Mutation>>::failure(frame_header_read.error());
+    }
+    if (frame_header_read.value() == 0) {
+      break;
+    }
+    if (frame_header_read.value() != frame_header_bytes.size()) {
+      const auto truncate_status = truncate_file(file.value().get(), frame_start);
+      if (!truncate_status) {
+        return Result<std::vector<Mutation>>::failure(truncate_status.error());
+      }
+      break;
+    }
+
+    auto frame_header = decode_mutation_frame_header(frame_header_bytes);
+    if (!frame_header) {
+      return Result<std::vector<Mutation>>::failure(frame_header.error());
+    }
+    if (frame_header.value().sequence != expected_sequence) {
+      return Result<std::vector<Mutation>>::failure(
+          corruption("mutation sequence is not contiguous"));
+    }
+    offset += kMutationFrameHeaderBytes;
+
+    std::vector<std::byte> payload(frame_header.value().payload_bytes);
+    auto payload_read = read_at_most(file.value().get(), payload, offset);
+    if (!payload_read) {
+      return Result<std::vector<Mutation>>::failure(payload_read.error());
+    }
+    if (payload_read.value() != payload.size()) {
+      const auto truncate_status = truncate_file(file.value().get(), frame_start);
+      if (!truncate_status) {
+        return Result<std::vector<Mutation>>::failure(truncate_status.error());
+      }
+      break;
+    }
+
+    auto mutation = decode_mutation_payload(frame_header.value(), payload, config);
+    if (!mutation) {
+      return Result<std::vector<Mutation>>::failure(mutation.error());
+    }
+    mutations.push_back(std::move(mutation).value());
+    offset += payload.size();
+    ++expected_sequence;
+  }
+  return Result<std::vector<Mutation>>::success(std::move(mutations));
+}
+
+bool has_temporary_prefix(std::string_view name) {
+  return name.starts_with(".creating-") || name.starts_with(".deleted-");
+}
+
+Status remove_temporary_directories(const std::filesystem::path& root) {
+  std::error_code error;
+  for (const auto& entry : std::filesystem::directory_iterator(root, error)) {
+    if (error) {
+      return Status::failure(storage_error("failed to inspect the data directory"));
+    }
+    const auto name = entry.path().filename().string();
+    if (!has_temporary_prefix(name)) {
+      continue;
+    }
+    if (entry.is_symlink(error) || !entry.is_directory(error)) {
+      return Status::failure(
+          corruption("temporary storage entry is not a regular directory"));
+    }
+    std::filesystem::remove_all(entry.path(), error);
+    if (error) {
+      return Status::failure(storage_error("failed to clean a temporary storage directory"));
+    }
+  }
+  return Status::success();
+}
+
+}  // namespace
+
+Result<std::unique_ptr<StorageEngine>> StorageEngine::open(
+    std::filesystem::path data_directory) {
+  std::error_code error;
+  const bool existed = std::filesystem::exists(data_directory, error);
+  if (error) {
+    return Result<std::unique_ptr<StorageEngine>>::failure(
+        storage_error("failed to inspect the data directory"));
+  }
+  std::filesystem::create_directories(data_directory, error);
+  if (error) {
+    return Result<std::unique_ptr<StorageEngine>>::failure(
+        storage_error("failed to create the data directory"));
+  }
+  if (std::filesystem::is_symlink(data_directory, error) ||
+      !std::filesystem::is_directory(data_directory, error)) {
+    return Result<std::unique_ptr<StorageEngine>>::failure(
+        storage_error("data directory must be a regular directory"));
+  }
+
+  auto canonical = std::filesystem::weakly_canonical(data_directory, error);
+  if (error) {
+    return Result<std::unique_ptr<StorageEngine>>::failure(
+        storage_error("failed to resolve the data directory"));
+  }
+  const bool empty = std::filesystem::is_empty(canonical, error);
+  if (error) {
+    return Result<std::unique_ptr<StorageEngine>>::failure(
+        storage_error("failed to inspect the data directory contents"));
+  }
+  const bool marker_exists =
+      std::filesystem::exists(canonical / kCleanMarkerFilename, error);
+  if (error) {
+    return Result<std::unique_ptr<StorageEngine>>::failure(
+        storage_error("failed to inspect the clean shutdown marker"));
+  }
+  const bool previous_clean = !existed || empty || marker_exists;
+
+  auto engine =
+      std::unique_ptr<StorageEngine>(new StorageEngine(std::move(canonical), previous_clean));
+  const auto initialize_status = engine->initialize();
+  if (!initialize_status) {
+    engine->allow_clean_close_ = false;
+    return Result<std::unique_ptr<StorageEngine>>::failure(initialize_status.error());
+  }
+  return Result<std::unique_ptr<StorageEngine>>::success(std::move(engine));
+}
+
+StorageEngine::StorageEngine(std::filesystem::path data_directory,
+                             bool previous_shutdown_was_clean)
+    : data_directory_(std::move(data_directory)),
+      previous_shutdown_was_clean_(previous_shutdown_was_clean) {}
+
+StorageEngine::~StorageEngine() {
+  if (allow_clean_close_) {
+    static_cast<void>(close());
+  }
+}
+
+Status StorageEngine::initialize() {
+  const auto cleanup_status = remove_temporary_directories(data_directory_);
+  if (!cleanup_status) {
+    return cleanup_status;
+  }
+
+  auto loaded = scan_collections();
+  if (!loaded) {
+    return Status::failure(loaded.error());
+  }
+  loaded_collections_ = std::move(loaded).value();
+
+  std::error_code error;
+  std::filesystem::remove(data_directory_ / kCleanMarkerFilename, error);
+  if (error) {
+    return Status::failure(storage_error("failed to remove the clean shutdown marker"));
+  }
+  std::filesystem::remove(data_directory_ / kCleanMarkerTemporaryFilename, error);
+  if (error) {
+    return Status::failure(storage_error("failed to remove a temporary shutdown marker"));
+  }
+  return sync_directory(data_directory_);
+}
+
+Result<std::vector<LoadedCollection>> StorageEngine::scan_collections() {
+  std::vector<std::filesystem::path> directories;
+  std::error_code error;
+  for (const auto& entry : std::filesystem::directory_iterator(data_directory_, error)) {
+    if (error) {
+      return Result<std::vector<LoadedCollection>>::failure(
+          storage_error("failed to inspect the data directory"));
+    }
+    const auto name = entry.path().filename().string();
+    if (name.starts_with(".")) {
+      continue;
+    }
+    if (entry.is_symlink(error) || !entry.is_directory(error)) {
+      return Result<std::vector<LoadedCollection>>::failure(
+          corruption("visible storage entry is not a collection directory"));
+    }
+    directories.push_back(entry.path());
+  }
+  std::ranges::sort(directories);
+
+  std::vector<LoadedCollection> loaded;
+  loaded.reserve(directories.size());
+  for (const auto& directory : directories) {
+    const auto name = directory.filename().string();
+    auto config = read_manifest(directory, name);
+    if (!config) {
+      return Result<std::vector<LoadedCollection>>::failure(config.error());
+    }
+    auto mutations = scan_records_file(directory / kRecordsFilename, config.value());
+    if (!mutations) {
+      return Result<std::vector<LoadedCollection>>::failure(mutations.error());
+    }
+
+    const std::uint64_t next_sequence =
+        static_cast<std::uint64_t>(mutations.value().size()) + 1U;
+    collections_.emplace(name,
+                         CollectionState{.config = config.value(),
+                                         .next_sequence = next_sequence});
+    loaded.push_back({
+        .config = std::move(config).value(),
+        .mutations = std::move(mutations).value(),
+    });
+  }
+  return Result<std::vector<LoadedCollection>>::success(std::move(loaded));
+}
+
+std::vector<LoadedCollection> StorageEngine::take_loaded_collections() {
+  std::scoped_lock lock(mutex_);
+  return std::exchange(loaded_collections_, {});
+}
+
+Status StorageEngine::create_collection(const CollectionConfig& config) {
+  std::scoped_lock lock(mutex_);
+  if (closed_) {
+    return Status::failure(storage_error("storage engine is closed"));
+  }
+  if (collections_.contains(config.name)) {
+    return Status::failure(
+        {ErrorCode::kCollectionAlreadyExists,
+         "collection '" + config.name + "' already exists"});
+  }
+  auto validated = Collection::create(config);
+  if (!validated) {
+    return Status::failure(validated.error());
+  }
+
+  const auto final_directory = data_directory_ / config.name;
+  const auto temporary_directory = data_directory_ / (".creating-" + config.name);
+  std::error_code error;
+  if (std::filesystem::exists(final_directory, error)) {
+    return Status::failure(
+        {ErrorCode::kCollectionAlreadyExists,
+         "collection '" + config.name + "' already exists"});
+  }
+  std::filesystem::remove_all(temporary_directory, error);
+  if (error) {
+    return Status::failure(storage_error("failed to clean a collection creation directory"));
+  }
+  std::filesystem::create_directory(temporary_directory, error);
+  if (error) {
+    return Status::failure(storage_error("failed to create a collection directory"));
+  }
+
+  const std::string manifest = manifest_json(config).dump(2) + '\n';
+  const auto manifest_status =
+      write_text_file(temporary_directory / kManifestFilename, manifest);
+  if (!manifest_status) {
+    std::filesystem::remove_all(temporary_directory, error);
+    return manifest_status;
+  }
+  const auto file_header = encode_records_file_header();
+  const auto records_status =
+      write_new_file(temporary_directory / kRecordsFilename, file_header);
+  if (!records_status) {
+    std::filesystem::remove_all(temporary_directory, error);
+    return records_status;
+  }
+  const auto temporary_sync = sync_directory(temporary_directory);
+  if (!temporary_sync) {
+    std::filesystem::remove_all(temporary_directory, error);
+    return temporary_sync;
+  }
+  std::filesystem::rename(temporary_directory, final_directory, error);
+  if (error) {
+    std::filesystem::remove_all(temporary_directory, error);
+    return Status::failure(storage_error("failed to publish a collection directory"));
+  }
+  const auto root_sync = sync_directory(data_directory_);
+  if (!root_sync) {
+    return root_sync;
+  }
+
+  collections_.emplace(
+      config.name, CollectionState{.config = config, .next_sequence = 1});
+  return Status::success();
+}
+
+Status StorageEngine::delete_collection(std::string_view name) {
+  std::scoped_lock lock(mutex_);
+  if (closed_) {
+    return Status::failure(storage_error("storage engine is closed"));
+  }
+  const auto iterator = collections_.find(std::string(name));
+  if (iterator == collections_.end()) {
+    return Status::failure(
+        {ErrorCode::kCollectionNotFound,
+         "collection '" + std::string(name) + "' was not found"});
+  }
+
+  const auto final_directory = data_directory_ / std::string(name);
+  const auto deleted_directory = data_directory_ / (".deleted-" + std::string(name));
+  std::error_code error;
+  std::filesystem::remove_all(deleted_directory, error);
+  if (error) {
+    return Status::failure(storage_error("failed to clean a collection deletion directory"));
+  }
+  std::filesystem::rename(final_directory, deleted_directory, error);
+  if (error) {
+    return Status::failure(storage_error("failed to remove the collection directory"));
+  }
+  const auto root_sync = sync_directory(data_directory_);
+  if (!root_sync) {
+    return root_sync;
+  }
+  collections_.erase(iterator);
+  std::filesystem::remove_all(deleted_directory, error);
+  return Status::success();
+}
+
+Status StorageEngine::append_insert(std::string_view collection,
+                                    const ExternalId& external_id,
+                                    std::span<const float> vector) {
+  Mutation mutation{
+      .type = MutationType::kInsert,
+      .external_id = external_id,
+      .vector = std::vector<float>(vector.begin(), vector.end()),
+      .sequence = 0,
+  };
+  return append_mutation(collection, std::move(mutation));
+}
+
+Status StorageEngine::append_delete(std::string_view collection,
+                                    const ExternalId& external_id) {
+  Mutation mutation{
+      .type = MutationType::kDelete,
+      .external_id = external_id,
+      .vector = {},
+      .sequence = 0,
+  };
+  return append_mutation(collection, std::move(mutation));
+}
+
+Status StorageEngine::append_mutation(std::string_view collection, Mutation mutation) {
+  std::scoped_lock lock(mutex_);
+  if (closed_) {
+    return Status::failure(storage_error("storage engine is closed"));
+  }
+  const auto iterator = collections_.find(std::string(collection));
+  if (iterator == collections_.end()) {
+    return Status::failure(
+        {ErrorCode::kCollectionNotFound,
+         "collection '" + std::string(collection) + "' was not found"});
+  }
+  mutation.sequence = iterator->second.next_sequence;
+  auto frame = encode_mutation_frame(mutation, iterator->second.config);
+  if (!frame) {
+    return Status::failure(frame.error());
+  }
+  const auto append_status =
+      append_file(data_directory_ / iterator->first / kRecordsFilename, frame.value());
+  if (!append_status) {
+    return append_status;
+  }
+  ++iterator->second.next_sequence;
+  return Status::success();
+}
+
+Status StorageEngine::flush_locked() {
+  for (const auto& [name, state] : collections_) {
+    static_cast<void>(state);
+    auto file = open_file(data_directory_ / name / kRecordsFilename, O_RDONLY);
+    if (!file) {
+      return Status::failure(file.error());
+    }
+    const auto sync_status = sync_file(file.value().get());
+    if (!sync_status) {
+      return sync_status;
+    }
+  }
+  return sync_directory(data_directory_);
+}
+
+Status StorageEngine::flush() {
+  std::scoped_lock lock(mutex_);
+  if (closed_) {
+    return Status::failure(storage_error("storage engine is closed"));
+  }
+  return flush_locked();
+}
+
+Status StorageEngine::close() {
+  std::scoped_lock lock(mutex_);
+  if (closed_) {
+    return Status::success();
+  }
+  const auto flush_status = flush_locked();
+  if (!flush_status) {
+    allow_clean_close_ = false;
+    return flush_status;
+  }
+
+  const auto temporary_marker = data_directory_ / kCleanMarkerTemporaryFilename;
+  const auto marker = data_directory_ / kCleanMarkerFilename;
+  std::error_code error;
+  std::filesystem::remove(temporary_marker, error);
+  if (error) {
+    allow_clean_close_ = false;
+    return Status::failure(storage_error("failed to clean the shutdown marker"));
+  }
+  constexpr std::string_view kMarkerContents = "clean\n";
+  const auto marker_status = write_text_file(temporary_marker, kMarkerContents);
+  if (!marker_status) {
+    allow_clean_close_ = false;
+    return marker_status;
+  }
+  std::filesystem::rename(temporary_marker, marker, error);
+  if (error) {
+    allow_clean_close_ = false;
+    return Status::failure(storage_error("failed to publish the shutdown marker"));
+  }
+  const auto root_sync = sync_directory(data_directory_);
+  if (!root_sync) {
+    allow_clean_close_ = false;
+    return root_sync;
+  }
+  closed_ = true;
+  return Status::success();
+}
+
+}  // namespace rune::storage

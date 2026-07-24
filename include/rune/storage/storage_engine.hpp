@@ -1,0 +1,79 @@
+#pragma once
+
+#include <cstdint>
+#include <filesystem>
+#include <memory>
+#include <mutex>
+#include <span>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <vector>
+
+#include "rune/collection.hpp"
+#include "rune/result.hpp"
+#include "rune/storage/serializer.hpp"
+#include "rune/types.hpp"
+
+namespace rune::storage {
+
+inline constexpr std::uint32_t kManifestFormatVersion = 1;
+
+struct LoadedCollection {
+  CollectionConfig config;
+  std::vector<Mutation> mutations;
+};
+
+class StorageEngine {
+ public:
+  [[nodiscard]] static Result<std::unique_ptr<StorageEngine>> open(
+      std::filesystem::path data_directory);
+
+  StorageEngine(const StorageEngine&) = delete;
+  StorageEngine& operator=(const StorageEngine&) = delete;
+  StorageEngine(StorageEngine&&) = delete;
+  StorageEngine& operator=(StorageEngine&&) = delete;
+  ~StorageEngine();
+
+  [[nodiscard]] std::vector<LoadedCollection> take_loaded_collections();
+
+  [[nodiscard]] Status create_collection(const CollectionConfig& config);
+  [[nodiscard]] Status delete_collection(std::string_view name);
+  [[nodiscard]] Status append_insert(std::string_view collection, const ExternalId& external_id,
+                                     std::span<const float> vector);
+  [[nodiscard]] Status append_delete(std::string_view collection,
+                                     const ExternalId& external_id);
+
+  [[nodiscard]] Status flush();
+  [[nodiscard]] Status close();
+
+  [[nodiscard]] const std::filesystem::path& data_directory() const noexcept {
+    return data_directory_;
+  }
+  [[nodiscard]] bool previous_shutdown_was_clean() const noexcept {
+    return previous_shutdown_was_clean_;
+  }
+
+ private:
+  struct CollectionState {
+    CollectionConfig config;
+    std::uint64_t next_sequence;
+  };
+
+  StorageEngine(std::filesystem::path data_directory, bool previous_shutdown_was_clean);
+
+  [[nodiscard]] Status initialize();
+  [[nodiscard]] Result<std::vector<LoadedCollection>> scan_collections();
+  [[nodiscard]] Status append_mutation(std::string_view collection, Mutation mutation);
+  [[nodiscard]] Status flush_locked();
+
+  std::filesystem::path data_directory_;
+  bool previous_shutdown_was_clean_;
+  bool closed_{false};
+  bool allow_clean_close_{true};
+  std::mutex mutex_;
+  std::unordered_map<std::string, CollectionState> collections_;
+  std::vector<LoadedCollection> loaded_collections_;
+};
+
+}  // namespace rune::storage
