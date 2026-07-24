@@ -59,13 +59,16 @@ TEST(MetadataTest, RejectsInvalidKeysNumbersStringsArraysAndFieldCounts) {
   const rune::Metadata long_array{
       {"tags", rune::MetadataArray(rune::kMaxMetadataArrayElements + 1U,
                                     std::int64_t{1})}};
+  const rune::Metadata invalid_utf8{
+      {"text", std::string("\xC3\x28", 2)}};
   rune::Metadata many_fields;
   for (std::size_t index = 0; index < rune::kMaxMetadataFields + 1U; ++index) {
     many_fields.emplace("field-" + std::to_string(index), true);
   }
 
-  const std::array<const rune::Metadata*, 5> invalid{
-      &invalid_key, &non_finite, &long_string, &long_array, &many_fields};
+  const std::array<const rune::Metadata*, 6> invalid{
+      &invalid_key, &non_finite, &long_string,
+      &long_array, &invalid_utf8, &many_fields};
   for (const auto* metadata : invalid) {
     const auto status = rune::validate_metadata(*metadata);
     ASSERT_FALSE(status);
@@ -90,6 +93,24 @@ TEST(FilterTest, EvaluatesEqualityAndInequalityWithNumericCoercion) {
       metadata,
       predicate("missing", rune::FilterOperator::kNotEqual,
                 std::string("anything"))));
+  EXPECT_FALSE(rune::matches_filter(
+      metadata,
+      predicate("year", rune::FilterOperator::kNotEqual,
+                std::string("2025"))));
+}
+
+TEST(FilterTest, ComparesLargeIntegersWithoutFloatingPointRounding) {
+  const rune::Metadata metadata{
+      {"value", std::int64_t{9'007'199'254'740'993}}};
+
+  EXPECT_FALSE(rune::matches_filter(
+      metadata,
+      predicate("value", rune::FilterOperator::kEqual,
+                9'007'199'254'740'992.0)));
+  EXPECT_TRUE(rune::matches_filter(
+      metadata,
+      predicate("value", rune::FilterOperator::kGreaterThan,
+                9'007'199'254'740'992.0)));
 }
 
 TEST(FilterTest, EvaluatesEveryOrderedComparison) {
@@ -127,6 +148,10 @@ TEST(FilterTest, EvaluatesMembershipWithoutMatchingMissingFields) {
   EXPECT_FALSE(rune::matches_filter(
       metadata,
       predicate("missing", rune::FilterOperator::kNotIn, excluded)));
+  EXPECT_FALSE(rune::matches_filter(
+      metadata,
+      predicate("year", rune::FilterOperator::kNotIn,
+                rune::MetadataArray{std::string("2025")})));
 }
 
 TEST(FilterTest, EvaluatesStringAndArrayContains) {

@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -178,29 +180,78 @@ bool is_scalar(const MetadataValue& value) {
   return !std::holds_alternative<MetadataArray>(value);
 }
 
-bool numeric_value(const MetadataValue& value, long double& number) {
-  if (const auto* integer = std::get_if<std::int64_t>(&value)) {
-    number = static_cast<long double>(*integer);
-    return true;
+int compare_integer_to_double(std::int64_t integer, double floating) {
+  constexpr double kInt64Minimum = -9'223'372'036'854'775'808.0;
+  constexpr double kInt64UpperBound = 9'223'372'036'854'775'808.0;
+  if (std::isnan(floating)) {
+    return 1;
   }
-  if (const auto* floating = std::get_if<double>(&value)) {
-    number = static_cast<long double>(*floating);
-    return true;
+  if (floating < kInt64Minimum) {
+    return 1;
   }
-  return false;
+  if (floating >= kInt64UpperBound) {
+    return -1;
+  }
+  const auto truncated = static_cast<std::int64_t>(floating);
+  if (integer < truncated) {
+    return -1;
+  }
+  if (integer > truncated) {
+    return 1;
+  }
+  const auto truncated_as_double = static_cast<double>(truncated);
+  if (truncated_as_double < floating) {
+    return -1;
+  }
+  if (truncated_as_double > floating) {
+    return 1;
+  }
+  return 0;
+}
+
+std::optional<int> numeric_compare(const MetadataValue& left,
+                                   const MetadataValue& right) {
+  if (const auto* left_integer = std::get_if<std::int64_t>(&left)) {
+    if (const auto* right_integer = std::get_if<std::int64_t>(&right)) {
+      return (*left_integer > *right_integer) -
+             (*left_integer < *right_integer);
+    }
+    if (const auto* right_floating = std::get_if<double>(&right)) {
+      return compare_integer_to_double(*left_integer, *right_floating);
+    }
+  }
+  if (const auto* left_floating = std::get_if<double>(&left)) {
+    if (const auto* right_floating = std::get_if<double>(&right)) {
+      return (*left_floating > *right_floating) -
+             (*left_floating < *right_floating);
+    }
+    if (const auto* right_integer = std::get_if<std::int64_t>(&right)) {
+      return -compare_integer_to_double(*right_integer, *left_floating);
+    }
+  }
+  return std::nullopt;
+}
+
+bool scalar_compatible(const MetadataScalar& left,
+                       const MetadataScalar& right) {
+  const bool left_numeric =
+      std::holds_alternative<std::int64_t>(left) ||
+      std::holds_alternative<double>(left);
+  const bool right_numeric =
+      std::holds_alternative<std::int64_t>(right) ||
+      std::holds_alternative<double>(right);
+  return (left_numeric && right_numeric) || left.index() == right.index();
 }
 
 bool scalar_equal(const MetadataScalar& left, const MetadataScalar& right) {
   if (const auto* left_integer = std::get_if<std::int64_t>(&left)) {
     if (const auto* right_floating = std::get_if<double>(&right)) {
-      return static_cast<long double>(*left_integer) ==
-             static_cast<long double>(*right_floating);
+      return compare_integer_to_double(*left_integer, *right_floating) == 0;
     }
   }
   if (const auto* left_floating = std::get_if<double>(&left)) {
     if (const auto* right_integer = std::get_if<std::int64_t>(&right)) {
-      return static_cast<long double>(*left_floating) ==
-             static_cast<long double>(*right_integer);
+      return compare_integer_to_double(*right_integer, *left_floating) == 0;
     }
   }
   return left == right;
@@ -235,6 +286,15 @@ bool value_equal(const MetadataValue& left, const MetadataValue& right) {
     return true;
   }
   return scalar_equal(to_scalar(left), to_scalar(right));
+}
+
+bool value_compatible(const MetadataValue& left, const MetadataValue& right) {
+  if (std::holds_alternative<MetadataArray>(left) ||
+      std::holds_alternative<MetadataArray>(right)) {
+    return std::holds_alternative<MetadataArray>(left) &&
+           std::holds_alternative<MetadataArray>(right);
+  }
+  return scalar_compatible(to_scalar(left), to_scalar(right));
 }
 
 Status validate_predicate(const FilterPredicate& predicate) {
@@ -337,29 +397,30 @@ bool predicate_matches(const Metadata& metadata,
   const MetadataValue& record_value = iterator->second;
   switch (predicate.operation) {
     case FilterOperator::kEqual:
-      return value_equal(record_value, predicate.value);
+      return value_compatible(record_value, predicate.value) &&
+             value_equal(record_value, predicate.value);
     case FilterOperator::kNotEqual:
-      return !value_equal(record_value, predicate.value);
+      return value_compatible(record_value, predicate.value) &&
+             !value_equal(record_value, predicate.value);
     case FilterOperator::kGreaterThan:
     case FilterOperator::kGreaterThanOrEqual:
     case FilterOperator::kLessThan:
     case FilterOperator::kLessThanOrEqual: {
-      long double record_number = 0;
-      long double filter_number = 0;
-      if (!numeric_value(record_value, record_number) ||
-          !numeric_value(predicate.value, filter_number)) {
+      const auto comparison =
+          numeric_compare(record_value, predicate.value);
+      if (!comparison) {
         return false;
       }
       if (predicate.operation == FilterOperator::kGreaterThan) {
-        return record_number > filter_number;
+        return *comparison > 0;
       }
       if (predicate.operation == FilterOperator::kGreaterThanOrEqual) {
-        return record_number >= filter_number;
+        return *comparison >= 0;
       }
       if (predicate.operation == FilterOperator::kLessThan) {
-        return record_number < filter_number;
+        return *comparison < 0;
       }
-      return record_number <= filter_number;
+      return *comparison <= 0;
     }
     case FilterOperator::kIn:
     case FilterOperator::kNotIn: {
@@ -368,10 +429,18 @@ bool predicate_matches(const Metadata& metadata,
       }
       const auto& candidates = std::get<MetadataArray>(predicate.value);
       const auto scalar = to_scalar(record_value);
-      const bool contained =
-          std::ranges::any_of(candidates, [&scalar](const MetadataScalar& candidate) {
+      bool compatible = false;
+      const bool contained = std::ranges::any_of(
+          candidates, [&scalar, &compatible](const MetadataScalar& candidate) {
+            if (!scalar_compatible(scalar, candidate)) {
+              return false;
+            }
+            compatible = true;
             return scalar_equal(scalar, candidate);
           });
+      if (!compatible) {
+        return false;
+      }
       return predicate.operation == FilterOperator::kIn ? contained : !contained;
     }
     case FilterOperator::kContains: {
