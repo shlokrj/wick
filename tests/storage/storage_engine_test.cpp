@@ -400,6 +400,36 @@ TEST_F(StorageEngineTest, TruncatesIncompleteWalTailAndPendingMutation) {
   EXPECT_EQ(std::filesystem::file_size(wal_path()), checkpoint_size);
 }
 
+TEST_F(StorageEngineTest, TruncatesIncompleteWalMutationPayload) {
+  auto opened = rune::storage::StorageEngine::open(data_directory_);
+  ASSERT_TRUE(opened);
+  ASSERT_TRUE(opened.value()->create_collection(config()));
+  ASSERT_TRUE(opened.value()->close());
+  const auto checkpoint_size = std::filesystem::file_size(wal_path());
+  const auto checkpoint = read_checkpoint(wal_path());
+  const rune::storage::Mutation mutation{
+      .type = rune::storage::MutationType::kInsert,
+      .external_id = "torn-payload",
+      .vector = {1.0F, 0.0F, 0.0F},
+      .sequence = 1,
+      .metadata = {},
+  };
+  const auto transaction =
+      encode_wal_transaction(mutation, config(), checkpoint.lsn + 1U);
+  append_binary_file(
+      wal_path(), std::span(transaction.mutation).first(
+                      transaction.mutation.size() - 1U));
+
+  auto recovered = rune::storage::StorageEngine::open(data_directory_);
+
+  ASSERT_TRUE(recovered);
+  EXPECT_TRUE(recovered.value()
+                  ->take_loaded_collections()
+                  .at(0)
+                  .mutations.empty());
+  EXPECT_EQ(std::filesystem::file_size(wal_path()), checkpoint_size);
+}
+
 TEST_F(StorageEngineTest, RejectsCompleteWalChecksumCorruption) {
   auto opened = rune::storage::StorageEngine::open(data_directory_);
   ASSERT_TRUE(opened);
