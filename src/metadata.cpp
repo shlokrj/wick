@@ -521,7 +521,7 @@ Status validate_metadata(const Metadata& metadata) {
     }
     if (size > kMaxMetadataBytes) {
       return Status::failure(
-          invalid_metadata("metadata exceeds the maximum encoded size"));
+          invalid_metadata("metadata exceeds the maximum logical size"));
     }
   }
   return Status::success();

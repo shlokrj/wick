@@ -4,6 +4,8 @@
 
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
+#include <limits>
 #include <string>
 #include <thread>
 
@@ -337,6 +339,20 @@ TEST_F(HttpApiTest, ReturnsStructuredRequestValidationErrors) {
   ASSERT_TRUE(metadata);
   EXPECT_EQ(metadata->status, 422);
   EXPECT_EQ(parse_body(metadata)["error"]["code"], "INVALID_METADATA");
+
+  const Json oversized_integer_metadata{
+      {"id", "oversized-integer"},
+      {"vector", {1.0, 2.0, 3.0}},
+      {"metadata",
+       {{"value", std::numeric_limits<std::uint64_t>::max()}}},
+  };
+  const auto oversized_integer =
+      http.Post("/v1/collections/papers/records",
+                oversized_integer_metadata.dump(), "application/json");
+  ASSERT_TRUE(oversized_integer);
+  EXPECT_EQ(oversized_integer->status, 422);
+  EXPECT_EQ(parse_body(oversized_integer)["error"]["code"],
+            "INVALID_METADATA");
 
   const Json invalid_filter{
       {"vector", {1.0, 2.0, 3.0}},

@@ -33,9 +33,6 @@ Result<MetadataScalar> parse_scalar(const Json& value, ErrorCode code) {
     if (value.is_boolean()) {
       return Result<MetadataScalar>::success(value.get<bool>());
     }
-    if (value.is_number_integer()) {
-      return Result<MetadataScalar>::success(value.get<std::int64_t>());
-    }
     if (value.is_number_unsigned()) {
       const auto number = value.get<std::uint64_t>();
       if (number >
@@ -45,6 +42,9 @@ Result<MetadataScalar> parse_scalar(const Json& value, ErrorCode code) {
       }
       return Result<MetadataScalar>::success(
           static_cast<std::int64_t>(number));
+    }
+    if (value.is_number_integer()) {
+      return Result<MetadataScalar>::success(value.get<std::int64_t>());
     }
     if (value.is_number_float()) {
       return Result<MetadataScalar>::success(value.get<double>());

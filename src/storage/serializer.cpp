@@ -133,9 +133,6 @@ Result<MetadataScalar> decode_metadata_scalar(const Json& value) {
     if (value.is_boolean()) {
       return Result<MetadataScalar>::success(value.get<bool>());
     }
-    if (value.is_number_integer()) {
-      return Result<MetadataScalar>::success(value.get<std::int64_t>());
-    }
     if (value.is_number_unsigned()) {
       const auto number = value.get<std::uint64_t>();
       if (number > static_cast<std::uint64_t>(
@@ -145,6 +142,9 @@ Result<MetadataScalar> decode_metadata_scalar(const Json& value) {
       }
       return Result<MetadataScalar>::success(
           static_cast<std::int64_t>(number));
+    }
+    if (value.is_number_integer()) {
+      return Result<MetadataScalar>::success(value.get<std::int64_t>());
     }
     if (value.is_number_float()) {
       return Result<MetadataScalar>::success(value.get<double>());
