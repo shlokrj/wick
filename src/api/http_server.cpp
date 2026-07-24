@@ -1,0 +1,589 @@
+#include "rune/api/http_server.hpp"
+
+#include <httplib.h>
+#include <nlohmann/json.hpp>
+
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <exception>
+#include <limits>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "rune/collection.hpp"
+#include "rune/error.hpp"
+#include "rune/record.hpp"
+#include "rune/result.hpp"
+#include "rune/service/rune_service.hpp"
+#include "rune/types.hpp"
+#include "rune/vector/distance.hpp"
+#include "rune/version.hpp"
+
+namespace rune::api {
+namespace {
+
+using Json = nlohmann::json;
+
+constexpr std::string_view kJsonContentType = "application/json";
+
+void respond_json(httplib::Response& response, int status, const Json& body) {
+  response.status = status;
+  response.set_content(body.dump(), std::string(kJsonContentType));
+}
+
+void respond_error(httplib::Response& response, int status, std::string_view code,
+                   std::string_view message) {
+  respond_json(response, status,
+               {{"error", {{"code", std::string(code)}, {"message", std::string(message)}}}});
+}
+
+int status_for_error(ErrorCode code) {
+  switch (code) {
+    case ErrorCode::kCollectionNotFound:
+    case ErrorCode::kRecordNotFound:
+      return httplib::StatusCode::NotFound_404;
+    case ErrorCode::kCollectionAlreadyExists:
+    case ErrorCode::kDuplicateId:
+      return httplib::StatusCode::Conflict_409;
+    case ErrorCode::kInvalidArgument:
+    case ErrorCode::kDimensionMismatch:
+    case ErrorCode::kNonFiniteVector:
+    case ErrorCode::kZeroNormVector:
+    case ErrorCode::kInvalidTopK:
+      return httplib::StatusCode::UnprocessableContent_422;
+    case ErrorCode::kInternalError:
+      return httplib::StatusCode::InternalServerError_500;
+  }
+
+  return httplib::StatusCode::InternalServerError_500;
+}
+
+void respond_error(httplib::Response& response, const Error& error) {
+  respond_error(response, status_for_error(error.code), to_string(error.code), error.message);
+}
+
+std::optional<Json> parse_object(const httplib::Request& request, httplib::Response& response) {
+  Json body = Json::parse(request.body, nullptr, false);
+  if (body.is_discarded()) {
+    respond_error(response, httplib::StatusCode::BadRequest_400, "INVALID_JSON",
+                  "request body is not valid JSON");
+    return std::nullopt;
+  }
+  if (!body.is_object()) {
+    respond_error(response, httplib::StatusCode::UnprocessableContent_422, "INVALID_ARGUMENT",
+                  "request body must be a JSON object");
+    return std::nullopt;
+  }
+  return body;
+}
+
+Status reject_unknown_fields(const Json& object,
+                             std::span<const std::string_view> allowed_fields) {
+  for (const auto& [key, value] : object.items()) {
+    static_cast<void>(value);
+    bool allowed = false;
+    for (const auto field : allowed_fields) {
+      if (key == field) {
+        allowed = true;
+        break;
+      }
+    }
+    if (!allowed) {
+      return Status::failure(
+          {ErrorCode::kInvalidArgument, "unknown request field '" + key + "'"});
+    }
+  }
+  return Status::success();
+}
+
+Result<std::string> required_string(const Json& object, std::string_view field) {
+  const auto iterator = object.find(std::string(field));
+  if (iterator == object.end()) {
+    return Result<std::string>::failure(
+        {ErrorCode::kInvalidArgument, "missing required field '" + std::string(field) + "'"});
+  }
+  if (!iterator->is_string()) {
+    return Result<std::string>::failure(
+        {ErrorCode::kInvalidArgument, "field '" + std::string(field) + "' must be a string"});
+  }
+  return Result<std::string>::success(iterator->get<std::string>());
+}
+
+Result<std::size_t> required_size(const Json& object, std::string_view field) {
+  const auto iterator = object.find(std::string(field));
+  if (iterator == object.end()) {
+    return Result<std::size_t>::failure(
+        {ErrorCode::kInvalidArgument, "missing required field '" + std::string(field) + "'"});
+  }
+  if (!iterator->is_number_integer() && !iterator->is_number_unsigned()) {
+    return Result<std::size_t>::failure(
+        {ErrorCode::kInvalidArgument, "field '" + std::string(field) + "' must be an integer"});
+  }
+  if (iterator->is_number_integer() && iterator->get<std::int64_t>() < 0) {
+    return Result<std::size_t>::failure(
+        {ErrorCode::kInvalidArgument, "field '" + std::string(field) + "' must not be negative"});
+  }
+
+  try {
+    const auto value = iterator->get<std::uint64_t>();
+    if (value > std::numeric_limits<std::size_t>::max()) {
+      return Result<std::size_t>::failure(
+          {ErrorCode::kInvalidArgument, "field '" + std::string(field) + "' is too large"});
+    }
+    return Result<std::size_t>::success(static_cast<std::size_t>(value));
+  } catch (const Json::exception&) {
+    return Result<std::size_t>::failure(
+        {ErrorCode::kInvalidArgument, "field '" + std::string(field) + "' is out of range"});
+  }
+}
+
+Result<bool> optional_bool(const Json& object, std::string_view field, bool default_value) {
+  const auto iterator = object.find(std::string(field));
+  if (iterator == object.end()) {
+    return Result<bool>::success(default_value);
+  }
+  if (!iterator->is_boolean()) {
+    return Result<bool>::failure(
+        {ErrorCode::kInvalidArgument, "field '" + std::string(field) + "' must be a boolean"});
+  }
+  return Result<bool>::success(iterator->get<bool>());
+}
+
+Result<std::vector<float>> required_vector(const Json& object) {
+  const auto iterator = object.find("vector");
+  if (iterator == object.end()) {
+    return Result<std::vector<float>>::failure(
+        {ErrorCode::kInvalidArgument, "missing required field 'vector'"});
+  }
+  if (!iterator->is_array()) {
+    return Result<std::vector<float>>::failure(
+        {ErrorCode::kInvalidArgument, "field 'vector' must be an array"});
+  }
+
+  std::vector<float> vector;
+  vector.reserve(iterator->size());
+  for (std::size_t index = 0; index < iterator->size(); ++index) {
+    const Json& element = (*iterator)[index];
+    if (!element.is_number()) {
+      return Result<std::vector<float>>::failure(
+          {ErrorCode::kInvalidArgument,
+           "vector element at index " + std::to_string(index) + " must be a number"});
+    }
+
+    try {
+      const double value = element.get<double>();
+      constexpr double kMaxFloat = static_cast<double>(std::numeric_limits<float>::max());
+      if (!std::isfinite(value) || value > kMaxFloat || value < -kMaxFloat) {
+        return Result<std::vector<float>>::failure(
+            {ErrorCode::kNonFiniteVector,
+             "vector element at index " + std::to_string(index) +
+                 " must be a finite float32 value"});
+      }
+      vector.push_back(static_cast<float>(value));
+    } catch (const Json::exception&) {
+      return Result<std::vector<float>>::failure(
+          {ErrorCode::kInvalidArgument,
+           "vector element at index " + std::to_string(index) + " is out of range"});
+    }
+  }
+
+  return Result<std::vector<float>>::success(std::move(vector));
+}
+
+Result<vector::DistanceMetric> parse_metric(std::string_view value) {
+  if (value == "cosine") {
+    return Result<vector::DistanceMetric>::success(vector::DistanceMetric::kCosine);
+  }
+  if (value == "euclidean") {
+    return Result<vector::DistanceMetric>::success(vector::DistanceMetric::kEuclidean);
+  }
+  if (value == "dot_product") {
+    return Result<vector::DistanceMetric>::success(vector::DistanceMetric::kDotProduct);
+  }
+  return Result<vector::DistanceMetric>::failure(
+      {ErrorCode::kInvalidArgument,
+       "distance_metric must be one of: cosine, euclidean, dot_product"});
+}
+
+Status validate_exact_index(const Json& object) {
+  const auto iterator = object.find("index");
+  if (iterator == object.end()) {
+    return Status::success();
+  }
+  if (!iterator->is_object()) {
+    return Status::failure(
+        {ErrorCode::kInvalidArgument, "field 'index' must be an object"});
+  }
+  constexpr std::array<std::string_view, 1> kAllowedIndexFields{"type"};
+  const auto fields_status = reject_unknown_fields(*iterator, kAllowedIndexFields);
+  if (!fields_status) {
+    return fields_status;
+  }
+  const auto type = required_string(*iterator, "type");
+  if (!type) {
+    return Status::failure(type.error());
+  }
+  if (type.value() != "exact") {
+    return Status::failure(
+        {ErrorCode::kInvalidArgument, "only the exact index is available in Phase 2"});
+  }
+  return Status::success();
+}
+
+Result<CollectionConfig> parse_collection_config(const Json& body) {
+  constexpr std::array<std::string_view, 4> kAllowedFields{
+      "name", "dimensions", "distance_metric", "index"};
+  const auto fields_status = reject_unknown_fields(body, kAllowedFields);
+  if (!fields_status) {
+    return Result<CollectionConfig>::failure(fields_status.error());
+  }
+
+  auto name = required_string(body, "name");
+  if (!name) {
+    return Result<CollectionConfig>::failure(name.error());
+  }
+  const auto dimensions = required_size(body, "dimensions");
+  if (!dimensions) {
+    return Result<CollectionConfig>::failure(dimensions.error());
+  }
+  const auto metric_name = required_string(body, "distance_metric");
+  if (!metric_name) {
+    return Result<CollectionConfig>::failure(metric_name.error());
+  }
+  const auto metric = parse_metric(metric_name.value());
+  if (!metric) {
+    return Result<CollectionConfig>::failure(metric.error());
+  }
+  const auto index_status = validate_exact_index(body);
+  if (!index_status) {
+    return Result<CollectionConfig>::failure(index_status.error());
+  }
+
+  return Result<CollectionConfig>::success({
+      .name = std::move(name).value(),
+      .dimensions = dimensions.value(),
+      .metric = metric.value(),
+  });
+}
+
+Json collection_json(const CollectionInfo& collection) {
+  return {
+      {"name", collection.config.name},
+      {"dimensions", collection.config.dimensions},
+      {"distance_metric", vector::to_string(collection.config.metric)},
+      {"index", {{"type", "exact"}}},
+      {"active_records", collection.active_records},
+      {"allocated_records", collection.allocated_records},
+  };
+}
+
+Json record_json(const Record& record) {
+  const auto created_at = std::chrono::duration_cast<std::chrono::milliseconds>(
+                              record.created_at.time_since_epoch())
+                              .count();
+  return {
+      {"id", record.external_id},
+      {"internal_id", record.internal_id.value},
+      {"vector", record.vector},
+      {"created_at_unix_ms", created_at},
+  };
+}
+
+void create_collection(RuneService& service, const httplib::Request& request,
+                       httplib::Response& response) {
+  auto body = parse_object(request, response);
+  if (!body) {
+    return;
+  }
+  auto config = parse_collection_config(*body);
+  if (!config) {
+    respond_error(response, config.error());
+    return;
+  }
+  const auto created = service.create_collection(std::move(config).value());
+  if (!created) {
+    respond_error(response, created.error());
+    return;
+  }
+  respond_json(response, httplib::StatusCode::Created_201,
+               {{"collection", collection_json(created.value())}});
+}
+
+void list_collections(const RuneService& service, httplib::Response& response) {
+  Json collections = Json::array();
+  for (const auto& collection : service.list_collections()) {
+    collections.push_back(collection_json(collection));
+  }
+  respond_json(response, httplib::StatusCode::OK_200,
+               {{"collections", std::move(collections)}});
+}
+
+void get_collection(const RuneService& service, std::string_view name,
+                    httplib::Response& response) {
+  const auto collection = service.get_collection(name);
+  if (!collection) {
+    respond_error(response, collection.error());
+    return;
+  }
+  respond_json(response, httplib::StatusCode::OK_200,
+               {{"collection", collection_json(collection.value())}});
+}
+
+void delete_collection(RuneService& service, std::string_view name,
+                       httplib::Response& response) {
+  const auto deleted = service.delete_collection(name);
+  if (!deleted) {
+    respond_error(response, deleted.error());
+    return;
+  }
+  response.status = httplib::StatusCode::NoContent_204;
+}
+
+void insert_record(RuneService& service, std::string_view collection,
+                   const httplib::Request& request, httplib::Response& response) {
+  auto body = parse_object(request, response);
+  if (!body) {
+    return;
+  }
+  constexpr std::array<std::string_view, 2> kAllowedFields{"id", "vector"};
+  const auto fields_status = reject_unknown_fields(*body, kAllowedFields);
+  if (!fields_status) {
+    respond_error(response, fields_status.error());
+    return;
+  }
+  auto id = required_string(*body, "id");
+  if (!id) {
+    respond_error(response, id.error());
+    return;
+  }
+  auto vector = required_vector(*body);
+  if (!vector) {
+    respond_error(response, vector.error());
+    return;
+  }
+
+  const auto inserted =
+      service.insert(collection, std::move(id).value(), std::move(vector).value());
+  if (!inserted) {
+    respond_error(response, inserted.error());
+    return;
+  }
+  respond_json(response, httplib::StatusCode::Created_201,
+               {{"id", (*body)["id"]}, {"internal_id", inserted.value().value}});
+}
+
+void get_record(const RuneService& service, std::string_view collection, std::string_view id,
+                httplib::Response& response) {
+  const auto record = service.get_record(collection, id);
+  if (!record) {
+    respond_error(response, record.error());
+    return;
+  }
+  respond_json(response, httplib::StatusCode::OK_200, {{"record", record_json(record.value())}});
+}
+
+void delete_record(RuneService& service, std::string_view collection, std::string_view id,
+                   httplib::Response& response) {
+  const auto deleted = service.delete_record(collection, id);
+  if (!deleted) {
+    respond_error(response, deleted.error());
+    return;
+  }
+  response.status = httplib::StatusCode::NoContent_204;
+}
+
+void search(RuneService& service, std::string_view collection,
+            const httplib::Request& request, httplib::Response& response) {
+  auto body = parse_object(request, response);
+  if (!body) {
+    return;
+  }
+  constexpr std::array<std::string_view, 4> kAllowedFields{
+      "vector", "top_k", "include_vector", "include_metadata"};
+  const auto fields_status = reject_unknown_fields(*body, kAllowedFields);
+  if (!fields_status) {
+    respond_error(response, fields_status.error());
+    return;
+  }
+  auto vector = required_vector(*body);
+  if (!vector) {
+    respond_error(response, vector.error());
+    return;
+  }
+  const auto top_k = required_size(*body, "top_k");
+  if (!top_k) {
+    respond_error(response, top_k.error());
+    return;
+  }
+  if (top_k.value() == 0 || top_k.value() > kMaxApiTopK) {
+    respond_error(response, httplib::StatusCode::UnprocessableContent_422, "INVALID_TOP_K",
+                  "top_k must be between 1 and " + std::to_string(kMaxApiTopK));
+    return;
+  }
+  const auto include_vector = optional_bool(*body, "include_vector", false);
+  const auto include_metadata = optional_bool(*body, "include_metadata", false);
+  if (!include_vector) {
+    respond_error(response, include_vector.error());
+    return;
+  }
+  if (!include_metadata) {
+    respond_error(response, include_metadata.error());
+    return;
+  }
+  if (include_metadata.value()) {
+    respond_error(response, httplib::StatusCode::UnprocessableContent_422, "INVALID_ARGUMENT",
+                  "metadata is not available until Phase 4");
+    return;
+  }
+
+  const auto started = std::chrono::steady_clock::now();
+  const auto searched = service.search(collection, std::move(vector).value(), top_k.value());
+  if (!searched) {
+    respond_error(response, searched.error());
+    return;
+  }
+
+  Json results = Json::array();
+  for (const auto& result : searched.value()) {
+    Json item{
+        {"id", result.external_id},
+        {"internal_id", result.internal_id.value},
+        {"distance", result.distance},
+    };
+    if (include_vector.value()) {
+      const auto record = service.get_record(collection, result.external_id);
+      if (!record) {
+        respond_error(response, {ErrorCode::kInternalError,
+                                 "search result could not be resolved to an active record"});
+        return;
+      }
+      item["vector"] = record.value().vector;
+    }
+    results.push_back(std::move(item));
+  }
+  const auto elapsed =
+      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started);
+  respond_json(response, httplib::StatusCode::OK_200,
+               {
+                   {"results", std::move(results)},
+                   {"search_time_ms", elapsed.count()},
+               });
+}
+
+}  // namespace
+
+class HttpServer::Impl {
+ public:
+  explicit Impl(RuneService& service) : service_(service) {
+    server_.set_payload_max_length(kMaxRequestBytes);
+
+    server_.Get("/v1/health", [](const httplib::Request&, httplib::Response& response) {
+      respond_json(response, httplib::StatusCode::OK_200,
+                   {{"status", "ok"}, {"version", kVersion}});
+    });
+    server_.Get("/v1/status", [this](const httplib::Request&, httplib::Response& response) {
+      const auto status = service_.status();
+      respond_json(response, httplib::StatusCode::OK_200,
+                   {
+                       {"status", "ready"},
+                       {"collections", status.collections},
+                       {"active_records", status.active_records},
+                       {"allocated_records", status.allocated_records},
+                   });
+    });
+
+    server_.Post("/v1/collections",
+                 [this](const httplib::Request& request, httplib::Response& response) {
+                   create_collection(service_, request, response);
+                 });
+    server_.Get("/v1/collections", [this](const httplib::Request&, httplib::Response& response) {
+      list_collections(service_, response);
+    });
+    server_.Get("/v1/collections/:collection",
+                [this](const httplib::Request& request, httplib::Response& response) {
+                  get_collection(service_, request.path_params.at("collection"), response);
+                });
+    server_.Delete("/v1/collections/:collection",
+                   [this](const httplib::Request& request, httplib::Response& response) {
+                     delete_collection(service_, request.path_params.at("collection"), response);
+                   });
+
+    server_.Post("/v1/collections/:collection/records",
+                 [this](const httplib::Request& request, httplib::Response& response) {
+                   insert_record(service_, request.path_params.at("collection"), request, response);
+                 });
+    server_.Get("/v1/collections/:collection/records/:id",
+                [this](const httplib::Request& request, httplib::Response& response) {
+                  get_record(service_, request.path_params.at("collection"),
+                             request.path_params.at("id"), response);
+                });
+    server_.Delete("/v1/collections/:collection/records/:id",
+                   [this](const httplib::Request& request, httplib::Response& response) {
+                     delete_record(service_, request.path_params.at("collection"),
+                                   request.path_params.at("id"), response);
+                   });
+    server_.Post("/v1/collections/:collection/search",
+                 [this](const httplib::Request& request, httplib::Response& response) {
+                   search(service_, request.path_params.at("collection"), request, response);
+                 });
+
+    server_.set_error_handler([](const httplib::Request&, httplib::Response& response) {
+      if (!response.body.empty()) {
+        return;
+      }
+      if (response.status == httplib::StatusCode::NotFound_404) {
+        respond_error(response, response.status, "ROUTE_NOT_FOUND",
+                      "the requested API route was not found");
+        return;
+      }
+      if (response.status == httplib::StatusCode::PayloadTooLarge_413) {
+        respond_error(response, response.status, "PAYLOAD_TOO_LARGE",
+                      "request body exceeds the configured size limit");
+        return;
+      }
+      respond_error(response, response.status, "HTTP_ERROR", "the HTTP request failed");
+    });
+    server_.set_exception_handler(
+        [](const httplib::Request&, httplib::Response& response, std::exception_ptr exception) {
+          try {
+            if (exception) {
+              std::rethrow_exception(exception);
+            }
+          } catch (...) {
+          }
+          respond_error(response, httplib::StatusCode::InternalServerError_500, "INTERNAL_ERROR",
+                        "an unexpected server error occurred");
+        });
+  }
+
+  RuneService& service_;
+  httplib::Server server_;
+};
+
+HttpServer::HttpServer(RuneService& service) : impl_(std::make_unique<Impl>(service)) {}
+
+HttpServer::~HttpServer() = default;
+
+bool HttpServer::listen(const std::string& host, int port) {
+  return impl_->server_.listen(host, port);
+}
+
+int HttpServer::bind_to_any_port(const std::string& host) {
+  return impl_->server_.bind_to_any_port(host);
+}
+
+bool HttpServer::listen_after_bind() { return impl_->server_.listen_after_bind(); }
+
+bool HttpServer::is_running() const { return impl_->server_.is_running(); }
+
+void HttpServer::stop() { impl_->server_.stop(); }
+
+}  // namespace rune::api

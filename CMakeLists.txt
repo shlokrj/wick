@@ -40,6 +40,21 @@ target_include_directories(
 rune_set_project_warnings(rune_core)
 rune_enable_sanitizers(rune_core)
 
+add_library(rune_http STATIC src/api/http_server.cpp)
+add_library(rune::http ALIAS rune_http)
+target_include_directories(
+  rune_http
+  PUBLIC
+    "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
+)
+target_link_libraries(
+  rune_http
+  PUBLIC rune::core
+  PRIVATE httplib::httplib nlohmann_json::nlohmann_json
+)
+rune_set_project_warnings(rune_http)
+rune_enable_sanitizers(rune_http)
+
 add_executable(rune src/main.cpp)
 target_link_libraries(rune PRIVATE rune::core)
 
