@@ -114,6 +114,7 @@ TEST(StorageSerializerTest, RoundTripsDeleteFrame) {
       .external_id = "record-1",
       .vector = {},
       .sequence = 9,
+      .metadata = {},
   };
 
   const auto encoded = rune::storage::encode_mutation_frame(mutation, kConfig);
@@ -137,6 +138,7 @@ TEST(StorageSerializerTest, DetectsChecksumCorruption) {
       .external_id = "record-1",
       .vector = {1.0F, 2.0F, 3.0F},
       .sequence = 1,
+      .metadata = {},
   };
   auto encoded = rune::storage::encode_mutation_frame(mutation, kConfig);
   ASSERT_TRUE(encoded);
@@ -159,6 +161,7 @@ TEST(StorageSerializerTest, RejectsDimensionMismatch) {
       .external_id = "record-1",
       .vector = {1.0F, 2.0F},
       .sequence = 1,
+      .metadata = {},
   };
 
   const auto encoded = rune::storage::encode_mutation_frame(mutation, kConfig);
@@ -205,6 +208,7 @@ TEST(StorageSerializerTest, AcceptsLegacyMutationFrameHeader) {
       .external_id = "record-1",
       .vector = {},
       .sequence = 1,
+      .metadata = {},
   };
   auto encoded = rune::storage::encode_mutation_frame(mutation, kConfig);
   ASSERT_TRUE(encoded);
