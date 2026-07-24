@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
 #include <string>
 #include <system_error>
 #include <thread>
@@ -51,6 +52,44 @@ class TempDataDirectory {
 };
 
 std::atomic<std::uint64_t> TempDataDirectory::next_directory_{0};
+
+rune::index::IndexConfig persistent_hnsw_config() {
+  return {
+      .type = rune::index::IndexType::kHnsw,
+      .hnsw =
+          {
+              .m = 8,
+              .ef_construction = 64,
+              .ef_search = 24,
+              .seed = 2026,
+          },
+  };
+}
+
+void create_persistent_hnsw(const std::filesystem::path& data_directory,
+                            std::size_t record_count) {
+  auto opened = RuneService::open(data_directory);
+  ASSERT_TRUE(opened);
+  ASSERT_TRUE(opened.value()->create_collection({
+      .name = "points",
+      .dimensions = 2,
+      .metric = DistanceMetric::kEuclidean,
+      .index = persistent_hnsw_config(),
+  }));
+  for (std::size_t point = 0; point < record_count; ++point) {
+    const std::array<float, 2> vector{
+        static_cast<float>(point), static_cast<float>(point % 7U)};
+    ASSERT_TRUE(opened.value()->insert(
+        "points", "point-" + std::to_string(point), vector));
+  }
+  ASSERT_TRUE(opened.value()->close());
+}
+
+std::filesystem::path index_path(
+    const std::filesystem::path& data_directory) {
+  return data_directory / "points" /
+         std::string(rune::storage::kIndexSnapshotFilename);
+}
 
 TEST(RuneServiceTest, CreatesListsAndInspectsCollectionsInNameOrder) {
   RuneService service;
@@ -305,18 +344,9 @@ TEST(RuneServiceTest, RestoresPersistentCollectionsAndRecordLifecycle) {
   EXPECT_EQ(reused_id.error().code, ErrorCode::kDuplicateId);
 }
 
-TEST(RuneServiceTest, RebuildsHnswGraphFromPersistentMutations) {
+TEST(RuneServiceTest, LoadsHnswSnapshotAfterGracefulClose) {
   TempDataDirectory data_directory;
-  const rune::index::IndexConfig index_config{
-      .type = rune::index::IndexType::kHnsw,
-      .hnsw =
-          {
-              .m = 8,
-              .ef_construction = 64,
-              .ef_search = 24,
-              .seed = 2026,
-          },
-  };
+  const auto index_config = persistent_hnsw_config();
   {
     auto opened = RuneService::open(data_directory.path());
     ASSERT_TRUE(opened);
@@ -338,11 +368,14 @@ TEST(RuneServiceTest, RebuildsHnswGraphFromPersistentMutations) {
 
   auto reopened = RuneService::open(data_directory.path());
   ASSERT_TRUE(reopened);
+  EXPECT_TRUE(std::filesystem::exists(index_path(data_directory.path())));
   const auto inspected = reopened.value()->get_collection("points");
   ASSERT_TRUE(inspected);
   EXPECT_EQ(inspected.value().config.index, index_config);
   EXPECT_EQ(inspected.value().active_records, 99U);
   EXPECT_EQ(inspected.value().allocated_records, 100U);
+  EXPECT_EQ(inspected.value().index_recovery,
+            rune::IndexRecoveryState::kLoaded);
 
   const std::array<float, 2> query{50.0F, 1.0F};
   const auto searched = reopened.value()->search(
@@ -352,6 +385,131 @@ TEST(RuneServiceTest, RebuildsHnswGraphFromPersistentMutations) {
   EXPECT_TRUE(std::ranges::none_of(searched.value(), [](const auto& result) {
     return result.external_id == "point-50";
   }));
+}
+
+TEST(RuneServiceTest, RebuildsAndReplacesMissingHnswSnapshot) {
+  TempDataDirectory data_directory;
+  create_persistent_hnsw(data_directory.path(), 32);
+  ASSERT_TRUE(std::filesystem::remove(index_path(data_directory.path())));
+
+  auto reopened = RuneService::open(data_directory.path());
+  ASSERT_TRUE(reopened);
+  const auto inspected = reopened.value()->get_collection("points");
+  ASSERT_TRUE(inspected);
+  EXPECT_EQ(inspected.value().index_recovery,
+            rune::IndexRecoveryState::kRebuilt);
+  ASSERT_TRUE(reopened.value()->close());
+  EXPECT_TRUE(std::filesystem::exists(index_path(data_directory.path())));
+
+  auto loaded = RuneService::open(data_directory.path());
+  ASSERT_TRUE(loaded);
+  const auto loaded_info = loaded.value()->get_collection("points");
+  ASSERT_TRUE(loaded_info);
+  EXPECT_EQ(loaded_info.value().index_recovery,
+            rune::IndexRecoveryState::kLoaded);
+}
+
+TEST(RuneServiceTest, RebuildsCorruptHnswSnapshotWithoutChangingRecords) {
+  TempDataDirectory data_directory;
+  create_persistent_hnsw(data_directory.path(), 32);
+  {
+    std::fstream snapshot(index_path(data_directory.path()),
+                          std::ios::binary | std::ios::in | std::ios::out);
+    ASSERT_TRUE(snapshot);
+    snapshot.seekg(-1, std::ios::end);
+    char byte = 0;
+    snapshot.read(&byte, 1);
+    ASSERT_TRUE(snapshot);
+    byte ^= 0x01;
+    snapshot.seekp(-1, std::ios::end);
+    snapshot.write(&byte, 1);
+    ASSERT_TRUE(snapshot);
+  }
+
+  auto reopened = RuneService::open(data_directory.path());
+  ASSERT_TRUE(reopened);
+  const auto inspected = reopened.value()->get_collection("points");
+  const auto record = reopened.value()->get_record("points", "point-17");
+  ASSERT_TRUE(inspected);
+  ASSERT_TRUE(record);
+  EXPECT_EQ(inspected.value().index_recovery,
+            rune::IndexRecoveryState::kRebuilt);
+  EXPECT_EQ(record.value().vector, (std::vector<float>{17.0F, 3.0F}));
+  const std::array<float, 2> query{17.0F, 3.0F};
+  const auto searched = reopened.value()->search("points", query, 1);
+  ASSERT_TRUE(searched);
+  EXPECT_EQ(searched.value()[0].external_id, "point-17");
+  ASSERT_TRUE(reopened.value()->close());
+
+  auto repaired = RuneService::open(data_directory.path());
+  ASSERT_TRUE(repaired);
+  const auto repaired_info = repaired.value()->get_collection("points");
+  ASSERT_TRUE(repaired_info);
+  EXPECT_EQ(repaired_info.value().index_recovery,
+            rune::IndexRecoveryState::kLoaded);
+}
+
+TEST(RuneServiceTest, RebuildsSnapshotMadeStaleByLaterMutation) {
+  TempDataDirectory data_directory;
+  create_persistent_hnsw(data_directory.path(), 16);
+  auto storage =
+      rune::storage::StorageEngine::open(data_directory.path());
+  ASSERT_TRUE(storage);
+  ASSERT_TRUE(storage.value()->append_insert(
+      "points", "late-point", std::array<float, 2>{99.0F, 1.0F}));
+  ASSERT_TRUE(storage.value()->close());
+  storage.value().reset();
+
+  auto reopened = RuneService::open(data_directory.path());
+  ASSERT_TRUE(reopened);
+  const auto inspected = reopened.value()->get_collection("points");
+  const auto late = reopened.value()->get_record("points", "late-point");
+  ASSERT_TRUE(inspected);
+  ASSERT_TRUE(late);
+  EXPECT_EQ(inspected.value().allocated_records, 17U);
+  EXPECT_EQ(inspected.value().index_recovery,
+            rune::IndexRecoveryState::kRebuilt);
+}
+
+TEST(RuneServiceTest, RemovesAbandonedTemporarySnapshotAndKeepsValidIndex) {
+  TempDataDirectory data_directory;
+  create_persistent_hnsw(data_directory.path(), 16);
+  const auto temporary =
+      data_directory.path() / "points" /
+      std::string(rune::storage::kIndexSnapshotTemporaryFilename);
+  {
+    std::ofstream file(temporary, std::ios::binary);
+    ASSERT_TRUE(file);
+    file << "incomplete";
+  }
+
+  auto reopened = RuneService::open(data_directory.path());
+  ASSERT_TRUE(reopened);
+  EXPECT_FALSE(std::filesystem::exists(temporary));
+  const auto inspected = reopened.value()->get_collection("points");
+  ASSERT_TRUE(inspected);
+  EXPECT_EQ(inspected.value().index_recovery,
+            rune::IndexRecoveryState::kLoaded);
+}
+
+TEST(RuneServiceTest, DoesNotCreateSnapshotForExactCollections) {
+  TempDataDirectory data_directory;
+  {
+    auto opened = RuneService::open(data_directory.path());
+    ASSERT_TRUE(opened);
+    ASSERT_TRUE(opened.value()->create_collection({
+        .name = "exact",
+        .dimensions = 2,
+        .metric = DistanceMetric::kEuclidean,
+    }));
+    ASSERT_TRUE(opened.value()->insert(
+        "exact", "point", std::array<float, 2>{1.0F, 2.0F}));
+    ASSERT_TRUE(opened.value()->close());
+  }
+
+  EXPECT_FALSE(std::filesystem::exists(
+      data_directory.path() / "exact" /
+      std::string(rune::storage::kIndexSnapshotFilename)));
 }
 
 TEST(RuneServiceTest, RejectsSemanticallyInvalidMutationHistory) {

@@ -388,8 +388,12 @@ TEST(HnswSnapshotTest, RejectsCorruptionStalenessAndRecordMismatch) {
 
   auto corrupted = snapshot.value();
   corrupted.back() ^= std::byte{0x01};
+  auto unsupported = snapshot.value();
+  unsupported[8] = std::byte{0x02};
   const auto corrupt_result = HnswIndex::restore(
       corrupted, config, DistanceMetric::kEuclidean, records, 8);
+  const auto unsupported_result = HnswIndex::restore(
+      unsupported, config, DistanceMetric::kEuclidean, records, 8);
   const auto stale_result = HnswIndex::restore(
       snapshot.value(), config, DistanceMetric::kEuclidean, records, 9);
   const auto truncated_result = HnswIndex::restore(
@@ -400,7 +404,7 @@ TEST(HnswSnapshotTest, RejectsCorruptionStalenessAndRecordMismatch) {
       snapshot.value(), config, DistanceMetric::kEuclidean, records, 8);
 
   for (const auto* result :
-       {&corrupt_result, &stale_result, &truncated_result,
+       {&corrupt_result, &unsupported_result, &stale_result, &truncated_result,
         &tombstone_result}) {
     ASSERT_FALSE(*result);
     EXPECT_EQ(result->error().code, rune::ErrorCode::kCorruptionDetected);
