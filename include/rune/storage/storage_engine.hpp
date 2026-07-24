@@ -20,10 +20,15 @@
 namespace rune::storage {
 
 inline constexpr std::uint32_t kManifestFormatVersion = 1;
+inline constexpr std::string_view kIndexSnapshotFilename = "index.bin";
+inline constexpr std::string_view kIndexSnapshotTemporaryFilename =
+    ".index.bin.tmp";
 
 struct LoadedCollection {
   CollectionConfig config;
   std::vector<Mutation> mutations;
+  std::vector<std::byte> index_snapshot;
+  std::uint64_t final_mutation_sequence;
 };
 
 class StorageEngine {
@@ -48,6 +53,8 @@ class StorageEngine {
                                          std::chrono::system_clock::now());
   [[nodiscard]] Status append_delete(std::string_view collection,
                                      const ExternalId& external_id);
+  [[nodiscard]] Status save_index_snapshot(
+      std::string_view collection, const Collection& in_memory_collection);
 
   [[nodiscard]] Status flush();
   [[nodiscard]] Status close();

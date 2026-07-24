@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "rune/error.hpp"
+#include "rune/index/index_config.hpp"
 #include "rune/index/vector_index.hpp"
 #include "rune/metadata.hpp"
 #include "rune/record.hpp"
@@ -103,7 +104,12 @@ Result<Collection> Collection::create(CollectionConfig config) {
 
 Collection::Collection(CollectionConfig config,
                        std::unique_ptr<index::VectorIndex> index)
-    : config_(std::move(config)), index_(std::move(index)) {}
+    : config_(std::move(config)),
+      index_(std::move(index)),
+      index_recovery_state_(
+          config_.index.type == index::IndexType::kHnsw
+              ? IndexRecoveryState::kFresh
+              : IndexRecoveryState::kNotApplicable) {}
 
 Status Collection::validate_insert(std::string_view external_id,
                                    std::span<const float> vector,
@@ -137,6 +143,20 @@ Result<InternalId> Collection::insert(
     ExternalId external_id, std::span<const float> vector,
     Metadata metadata,
     std::chrono::system_clock::time_point created_at) {
+  return insert_impl(std::move(external_id), vector, std::move(metadata),
+                     created_at, true);
+}
+
+Result<InternalId> Collection::restore_insert(
+    ExternalId external_id, std::span<const float> vector, Metadata metadata,
+    std::chrono::system_clock::time_point created_at) {
+  return insert_impl(std::move(external_id), vector, std::move(metadata),
+                     created_at, false);
+}
+
+Result<InternalId> Collection::insert_impl(
+    ExternalId external_id, std::span<const float> vector, Metadata metadata,
+    std::chrono::system_clock::time_point created_at, bool update_index) {
   const auto validation = validate_insert(external_id, vector, metadata);
   if (!validation) {
     return Result<InternalId>::failure(validation.error());
@@ -166,11 +186,13 @@ Result<InternalId> Collection::insert(
     throw;
   }
 
-  const auto index_status = index_->insert(internal_id, records_);
-  if (!index_status) {
-    external_to_internal_.erase(records_.back().external_id);
-    records_.pop_back();
-    return Result<InternalId>::failure(index_status.error());
+  if (update_index) {
+    const auto index_status = index_->insert(internal_id, records_);
+    if (!index_status) {
+      external_to_internal_.erase(records_.back().external_id);
+      records_.pop_back();
+      return Result<InternalId>::failure(index_status.error());
+    }
   }
   ++active_size_;
   return Result<InternalId>::success(internal_id);
@@ -193,6 +215,15 @@ Result<Record> Collection::get(std::string_view external_id) const {
 }
 
 Status Collection::remove(std::string_view external_id) {
+  return remove_impl(external_id, true);
+}
+
+Status Collection::restore_remove(std::string_view external_id) {
+  return remove_impl(external_id, false);
+}
+
+Status Collection::remove_impl(std::string_view external_id,
+                               bool update_index) {
   const auto iterator = external_to_internal_.find(std::string(external_id));
   if (iterator == external_to_internal_.end()) {
     return Status::failure(record_not_found(external_id));
@@ -205,14 +236,59 @@ Status Collection::remove(std::string_view external_id) {
     return Status::failure(record_not_found(external_id));
   }
 
-  const auto index_status = index_->remove(record.internal_id);
-  if (!index_status) {
-    return index_status;
+  if (update_index) {
+    const auto index_status = index_->remove(record.internal_id);
+    if (!index_status) {
+      return index_status;
+    }
   }
   record.deleted = true;
   assert(active_size_ > 0);
   --active_size_;
   return Status::success();
+}
+
+Status Collection::restore_index(
+    std::span<const std::byte> snapshot,
+    std::uint64_t expected_mutation_sequence) {
+  if (config_.index.type != index::IndexType::kHnsw) {
+    auto rebuilt =
+        index::rebuild_vector_index(config_.index, config_.metric, records_);
+    if (!rebuilt) {
+      return Status::failure(rebuilt.error());
+    }
+    index_ = std::move(rebuilt).value();
+    index_recovery_state_ = IndexRecoveryState::kNotApplicable;
+    return Status::success();
+  }
+
+  if (!snapshot.empty()) {
+    auto restored = index::restore_vector_index(
+        config_.index, config_.metric, records_, snapshot,
+        expected_mutation_sequence);
+    if (restored) {
+      index_ = std::move(restored).value();
+      index_recovery_state_ = IndexRecoveryState::kLoaded;
+      return Status::success();
+    }
+    if (restored.error().code != ErrorCode::kCorruptionDetected) {
+      return Status::failure(restored.error());
+    }
+  }
+
+  auto rebuilt =
+      index::rebuild_vector_index(config_.index, config_.metric, records_);
+  if (!rebuilt) {
+    return Status::failure(rebuilt.error());
+  }
+  index_ = std::move(rebuilt).value();
+  index_recovery_state_ = IndexRecoveryState::kRebuilt;
+  return Status::success();
+}
+
+Result<std::vector<std::byte>> Collection::serialize_index(
+    std::uint64_t mutation_sequence) const {
+  return index_->serialize(mutation_sequence);
 }
 
 Result<std::vector<SearchResult>> Collection::search(std::span<const float> query,

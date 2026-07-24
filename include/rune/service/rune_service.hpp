@@ -27,6 +27,7 @@ struct CollectionInfo {
   CollectionConfig config;
   std::size_t active_records;
   std::size_t allocated_records;
+  IndexRecoveryState index_recovery;
 };
 
 struct DatabaseStatus {
@@ -78,10 +79,12 @@ class RuneService {
 
   explicit RuneService(std::unique_ptr<storage::StorageEngine> storage);
   [[nodiscard]] Status replay_storage();
+  [[nodiscard]] Status save_index_snapshots_locked();
 
   mutable std::mutex mutex_;
   CollectionMap collections_;
   std::unique_ptr<storage::StorageEngine> storage_;
+  bool closed_{false};
 };
 
 }  // namespace rune

@@ -27,6 +27,7 @@
 
 #include "rune/collection.hpp"
 #include "rune/error.hpp"
+#include "rune/index/hnsw_index.hpp"
 #include "rune/index/index_config.hpp"
 #include "rune/result.hpp"
 #include "rune/storage/serializer.hpp"
@@ -462,6 +463,46 @@ Result<std::vector<Mutation>> scan_records_file(const std::filesystem::path& pat
   return Result<std::vector<Mutation>>::success(std::move(mutations));
 }
 
+Result<std::vector<std::byte>> read_index_snapshot(
+    const std::filesystem::path& directory,
+    const CollectionConfig& config) {
+  std::error_code error;
+  const auto temporary =
+      directory / std::string(kIndexSnapshotTemporaryFilename);
+  std::filesystem::remove(temporary, error);
+  if (error) {
+    return Result<std::vector<std::byte>>::failure(
+        storage_error("failed to remove a temporary index snapshot"));
+  }
+  if (config.index.type != index::IndexType::kHnsw) {
+    return Result<std::vector<std::byte>>::success({});
+  }
+
+  const auto snapshot = directory / std::string(kIndexSnapshotFilename);
+  const bool exists = std::filesystem::exists(snapshot, error);
+  if (error) {
+    return Result<std::vector<std::byte>>::failure(
+        storage_error("failed to inspect the HNSW snapshot"));
+  }
+  if (!exists) {
+    return Result<std::vector<std::byte>>::success({});
+  }
+  if (std::filesystem::is_symlink(snapshot, error) ||
+      !std::filesystem::is_regular_file(snapshot, error)) {
+    if (error) {
+      return Result<std::vector<std::byte>>::failure(
+          storage_error("failed to inspect the HNSW snapshot type"));
+    }
+    return Result<std::vector<std::byte>>::success({});
+  }
+
+  auto contents = read_small_file(snapshot, index::kMaxHnswSnapshotBytes);
+  if (!contents && contents.error().code == ErrorCode::kCorruptionDetected) {
+    return Result<std::vector<std::byte>>::success({});
+  }
+  return contents;
+}
+
 bool has_temporary_prefix(std::string_view name) {
   return name.starts_with(".creating-") || name.starts_with(".deleted-");
 }
@@ -604,6 +645,11 @@ Result<std::vector<LoadedCollection>> StorageEngine::scan_collections() {
     if (!mutations) {
       return Result<std::vector<LoadedCollection>>::failure(mutations.error());
     }
+    auto index_snapshot = read_index_snapshot(directory, config.value());
+    if (!index_snapshot) {
+      return Result<std::vector<LoadedCollection>>::failure(
+          index_snapshot.error());
+    }
 
     const std::uint64_t next_sequence =
         static_cast<std::uint64_t>(mutations.value().size()) + 1U;
@@ -613,6 +659,8 @@ Result<std::vector<LoadedCollection>> StorageEngine::scan_collections() {
     loaded.push_back({
         .config = std::move(config).value(),
         .mutations = std::move(mutations).value(),
+        .index_snapshot = std::move(index_snapshot).value(),
+        .final_mutation_sequence = next_sequence - 1U,
     });
   }
   return Result<std::vector<LoadedCollection>>::success(std::move(loaded));
@@ -748,6 +796,58 @@ Status StorageEngine::append_delete(std::string_view collection,
       .metadata = {},
   };
   return append_mutation(collection, std::move(mutation));
+}
+
+Status StorageEngine::save_index_snapshot(
+    std::string_view collection,
+    const Collection& in_memory_collection) {
+  std::scoped_lock lock(mutex_);
+  if (closed_) {
+    return Status::failure(storage_error("storage engine is closed"));
+  }
+  const auto iterator = collections_.find(std::string(collection));
+  if (iterator == collections_.end()) {
+    return Status::failure(
+        {ErrorCode::kCollectionNotFound,
+         "collection '" + std::string(collection) + "' was not found"});
+  }
+  if (iterator->second.config != in_memory_collection.config()) {
+    return Status::failure(
+        {ErrorCode::kInternalError,
+         "storage and in-memory collection configurations differ"});
+  }
+  if (iterator->second.config.index.type != index::IndexType::kHnsw) {
+    return Status::success();
+  }
+
+  const std::uint64_t final_sequence =
+      iterator->second.next_sequence - 1U;
+  auto snapshot = in_memory_collection.serialize_index(final_sequence);
+  if (!snapshot) {
+    return Status::failure(snapshot.error());
+  }
+  const auto directory = data_directory_ / iterator->first;
+  const auto temporary =
+      directory / std::string(kIndexSnapshotTemporaryFilename);
+  const auto final = directory / std::string(kIndexSnapshotFilename);
+  std::error_code error;
+  std::filesystem::remove(temporary, error);
+  if (error) {
+    return Status::failure(
+        storage_error("failed to clean the temporary index snapshot"));
+  }
+  const auto write_status = write_new_file(temporary, snapshot.value());
+  if (!write_status) {
+    std::filesystem::remove(temporary, error);
+    return write_status;
+  }
+  std::filesystem::rename(temporary, final, error);
+  if (error) {
+    std::filesystem::remove(temporary, error);
+    return Status::failure(
+        storage_error("failed to publish the HNSW snapshot"));
+  }
+  return sync_directory(directory);
 }
 
 Status StorageEngine::append_mutation(std::string_view collection, Mutation mutation) {

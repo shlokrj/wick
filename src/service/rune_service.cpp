@@ -30,6 +30,7 @@ CollectionInfo collection_info(const Collection& collection) {
       .config = collection.config(),
       .active_records = collection.active_size(),
       .allocated_records = collection.allocated_size(),
+      .index_recovery = collection.index_recovery_state(),
   };
 }
 
@@ -83,9 +84,9 @@ Status RuneService::replay_storage() {
     auto collection = std::make_unique<Collection>(std::move(created).value());
     for (auto& mutation : loaded.mutations) {
       if (mutation.type == storage::MutationType::kInsert) {
-        auto inserted =
-            collection->insert(std::move(mutation.external_id), mutation.vector,
-                               std::move(mutation.metadata), mutation.created_at);
+        auto inserted = collection->restore_insert(
+            std::move(mutation.external_id), mutation.vector,
+            std::move(mutation.metadata), mutation.created_at);
         if (!inserted) {
           return Status::failure(
               replay_corruption(loaded.config.name, inserted.error()));
@@ -93,11 +94,17 @@ Status RuneService::replay_storage() {
         continue;
       }
 
-      const auto removed = collection->remove(mutation.external_id);
+      const auto removed = collection->restore_remove(mutation.external_id);
       if (!removed) {
         return Status::failure(
             replay_corruption(loaded.config.name, removed.error()));
       }
+    }
+    const auto index_status = collection->restore_index(
+        loaded.index_snapshot, loaded.final_mutation_sequence);
+    if (!index_status) {
+      return Status::failure(
+          replay_corruption(loaded.config.name, index_status.error()));
     }
     collections_.emplace(loaded.config.name, std::move(collection));
   }
@@ -276,15 +283,37 @@ Status RuneService::flush() {
   if (!storage_) {
     return Status::success();
   }
+  const auto snapshot_status = save_index_snapshots_locked();
+  if (!snapshot_status) {
+    return snapshot_status;
+  }
   return storage_->flush();
 }
 
 Status RuneService::close() {
   std::scoped_lock lock(mutex_);
-  if (!storage_) {
+  if (!storage_ || closed_) {
     return Status::success();
   }
-  return storage_->close();
+  const auto snapshot_status = save_index_snapshots_locked();
+  if (!snapshot_status) {
+    return snapshot_status;
+  }
+  const auto close_status = storage_->close();
+  if (close_status) {
+    closed_ = true;
+  }
+  return close_status;
+}
+
+Status RuneService::save_index_snapshots_locked() {
+  for (const auto& [name, collection] : collections_) {
+    const auto status = storage_->save_index_snapshot(name, *collection);
+    if (!status) {
+      return status;
+    }
+  }
+  return Status::success();
 }
 
 }  // namespace rune
