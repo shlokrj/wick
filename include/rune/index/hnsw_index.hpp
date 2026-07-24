@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <random>
 #include <span>
@@ -17,6 +18,10 @@
 
 namespace rune::index {
 
+inline constexpr std::uint16_t kHnswSnapshotFormatVersion = 1;
+inline constexpr std::size_t kHnswSnapshotHeaderBytes = 72;
+inline constexpr std::size_t kMaxHnswSnapshotBytes = 1U << 30U;
+
 class HnswIndex final : public VectorIndex {
  public:
   HnswIndex(HnswConfig config, vector::DistanceMetric metric);
@@ -28,6 +33,13 @@ class HnswIndex final : public VectorIndex {
       std::span<const float> query, std::size_t top_k,
       std::span<const Record> records, const FilterExpression* filter,
       const SearchOptions& options) const override;
+  [[nodiscard]] Result<std::vector<std::byte>> serialize(
+      std::uint64_t mutation_sequence) const override;
+
+  [[nodiscard]] static Result<std::unique_ptr<HnswIndex>> restore(
+      std::span<const std::byte> snapshot, const HnswConfig& config,
+      vector::DistanceMetric metric, std::span<const Record> records,
+      std::uint64_t expected_mutation_sequence);
 
   [[nodiscard]] std::size_t size() const noexcept override {
     return nodes_.size();

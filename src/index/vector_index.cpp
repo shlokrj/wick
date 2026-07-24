@@ -99,6 +99,12 @@ class ExactIndex final : public VectorIndex {
     return IndexType::kExact;
   }
 
+  [[nodiscard]] Result<std::vector<std::byte>> serialize(
+      std::uint64_t mutation_sequence) const override {
+    static_cast<void>(mutation_sequence);
+    return Result<std::vector<std::byte>>::success({});
+  }
+
  private:
   vector::DistanceMetric metric_;
   std::size_t size_{0};
@@ -157,6 +163,45 @@ Result<std::unique_ptr<VectorIndex>> create_vector_index(
   }
   return Result<std::unique_ptr<VectorIndex>>::success(
       std::make_unique<HnswIndex>(config.hnsw, metric));
+}
+
+Result<std::unique_ptr<VectorIndex>> rebuild_vector_index(
+    const IndexConfig& config, vector::DistanceMetric metric,
+    std::span<const Record> records) {
+  auto rebuilt = create_vector_index(config, metric);
+  if (!rebuilt) {
+    return rebuilt;
+  }
+  for (const Record& record : records) {
+    const auto inserted = rebuilt.value()->insert(record.internal_id, records.first(
+        static_cast<std::size_t>(record.internal_id.value) + 1U));
+    if (!inserted) {
+      return Result<std::unique_ptr<VectorIndex>>::failure(inserted.error());
+    }
+    if (record.deleted) {
+      const auto removed = rebuilt.value()->remove(record.internal_id);
+      if (!removed) {
+        return Result<std::unique_ptr<VectorIndex>>::failure(removed.error());
+      }
+    }
+  }
+  return rebuilt;
+}
+
+Result<std::unique_ptr<VectorIndex>> restore_vector_index(
+    const IndexConfig& config, vector::DistanceMetric metric,
+    std::span<const Record> records, std::span<const std::byte> snapshot,
+    std::uint64_t expected_mutation_sequence) {
+  if (config.type != IndexType::kHnsw) {
+    return rebuild_vector_index(config, metric, records);
+  }
+  auto restored = HnswIndex::restore(snapshot, config.hnsw, metric, records,
+                                     expected_mutation_sequence);
+  if (!restored) {
+    return Result<std::unique_ptr<VectorIndex>>::failure(restored.error());
+  }
+  std::unique_ptr<VectorIndex> index = std::move(restored).value();
+  return Result<std::unique_ptr<VectorIndex>>::success(std::move(index));
 }
 
 }  // namespace rune::index

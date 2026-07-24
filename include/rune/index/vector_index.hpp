@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <span>
@@ -43,11 +44,20 @@ class VectorIndex {
       std::span<const float> query, std::size_t top_k,
       std::span<const Record> records, const FilterExpression* filter,
       const SearchOptions& options) const = 0;
+  [[nodiscard]] virtual Result<std::vector<std::byte>> serialize(
+      std::uint64_t mutation_sequence) const = 0;
   [[nodiscard]] virtual std::size_t size() const noexcept = 0;
   [[nodiscard]] virtual IndexType type() const noexcept = 0;
 };
 
 [[nodiscard]] Result<std::unique_ptr<VectorIndex>> create_vector_index(
     const IndexConfig& config, vector::DistanceMetric metric);
+[[nodiscard]] Result<std::unique_ptr<VectorIndex>> rebuild_vector_index(
+    const IndexConfig& config, vector::DistanceMetric metric,
+    std::span<const Record> records);
+[[nodiscard]] Result<std::unique_ptr<VectorIndex>> restore_vector_index(
+    const IndexConfig& config, vector::DistanceMetric metric,
+    std::span<const Record> records, std::span<const std::byte> snapshot,
+    std::uint64_t expected_mutation_sequence);
 
 }  // namespace rune::index

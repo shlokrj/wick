@@ -28,6 +28,7 @@ add_library(
     src/common/checksum.cpp
     src/collection.cpp
     src/index/hnsw_index.cpp
+    src/index/hnsw_snapshot.cpp
     src/index/vector_index.cpp
     src/metadata.cpp
     src/service/rune_service.cpp
