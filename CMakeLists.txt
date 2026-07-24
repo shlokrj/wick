@@ -21,6 +21,7 @@ include(Sanitizers)
 add_library(
   rune_core
   STATIC
+    src/collection.cpp
     src/vector/distance.cpp
     src/vector/validation.cpp
 )
