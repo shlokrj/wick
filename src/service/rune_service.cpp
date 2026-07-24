@@ -14,6 +14,7 @@
 
 #include "rune/collection.hpp"
 #include "rune/error.hpp"
+#include "rune/index/vector_index.hpp"
 #include "rune/metadata.hpp"
 #include "rune/record.hpp"
 #include "rune/result.hpp"
@@ -242,13 +243,14 @@ Status RuneService::delete_record(std::string_view collection,
 Result<std::vector<SearchResult>> RuneService::search(std::string_view collection,
                                                       std::span<const float> query,
                                                       std::size_t top_k,
-                                                      const FilterExpression* filter) const {
+                                                      const FilterExpression* filter,
+                                                      const index::SearchOptions& options) const {
   std::scoped_lock lock(mutex_);
   const auto iterator = collections_.find(std::string(collection));
   if (iterator == collections_.end()) {
     return Result<std::vector<SearchResult>>::failure(collection_not_found(collection));
   }
-  return iterator->second->search(query, top_k, filter);
+  return iterator->second->search(query, top_k, filter, options);
 }
 
 DatabaseStatus RuneService::status() const {

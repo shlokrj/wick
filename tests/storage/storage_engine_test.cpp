@@ -13,6 +13,7 @@
 
 #include "rune/collection.hpp"
 #include "rune/error.hpp"
+#include "rune/index/index_config.hpp"
 #include "rune/metadata.hpp"
 #include "rune/storage/storage_engine.hpp"
 #include "rune/vector/distance.hpp"
@@ -89,6 +90,31 @@ TEST_F(StorageEngineTest, PersistsAndReloadsCollectionMutations) {
   EXPECT_EQ(loaded[0].mutations[2].type, rune::storage::MutationType::kDelete);
   EXPECT_EQ(loaded[0].mutations[2].sequence, 3U);
   EXPECT_FALSE(std::filesystem::exists(data_directory_ / ".clean-shutdown"));
+}
+
+TEST_F(StorageEngineTest, PersistsHnswConfiguration) {
+  auto hnsw = config();
+  hnsw.index = {
+      .type = rune::index::IndexType::kHnsw,
+      .hnsw =
+          {
+              .m = 12,
+              .ef_construction = 96,
+              .ef_search = 40,
+              .seed = 9'001,
+          },
+  };
+  auto opened = rune::storage::StorageEngine::open(data_directory_);
+  ASSERT_TRUE(opened);
+  ASSERT_TRUE(opened.value()->create_collection(hnsw));
+  ASSERT_TRUE(opened.value()->close());
+
+  auto reopened = rune::storage::StorageEngine::open(data_directory_);
+  ASSERT_TRUE(reopened);
+  const auto loaded = reopened.value()->take_loaded_collections();
+
+  ASSERT_EQ(loaded.size(), 1U);
+  EXPECT_EQ(loaded[0].config, hnsw);
 }
 
 TEST_F(StorageEngineTest, TruncatesAnIncompleteFinalFrame) {

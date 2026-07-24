@@ -27,6 +27,9 @@ struct CollectionConfig {
   std::size_t dimensions;
   vector::DistanceMetric metric;
   index::IndexConfig index{};
+
+  friend bool operator==(const CollectionConfig&, const CollectionConfig&) =
+      default;
 };
 
 class Collection {

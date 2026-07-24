@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "rune/collection.hpp"
+#include "rune/index/vector_index.hpp"
 #include "rune/metadata.hpp"
 #include "rune/record.hpp"
 #include "rune/result.hpp"
@@ -64,7 +65,9 @@ class RuneService {
                                                           std::span<const float> query,
                                                           std::size_t top_k,
                                                           const FilterExpression* filter =
-                                                              nullptr) const;
+                                                              nullptr,
+                                                          const index::SearchOptions& options =
+                                                              {}) const;
 
   [[nodiscard]] DatabaseStatus status() const;
   [[nodiscard]] Status flush();

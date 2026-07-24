@@ -27,6 +27,7 @@
 
 #include "rune/collection.hpp"
 #include "rune/error.hpp"
+#include "rune/index/index_config.hpp"
 #include "rune/result.hpp"
 #include "rune/storage/serializer.hpp"
 #include "rune/types.hpp"
@@ -245,6 +246,69 @@ Result<vector::DistanceMetric> parse_metric(std::string_view value) {
       corruption("manifest distance metric is invalid"));
 }
 
+Result<std::size_t> manifest_size(const Json& object,
+                                  std::string_view field) {
+  const auto value = object.at(std::string(field)).get<std::uint64_t>();
+  if (value > std::numeric_limits<std::size_t>::max()) {
+    return Result<std::size_t>::failure(
+        corruption("collection manifest field '" + std::string(field) +
+                   "' exceeds platform limits"));
+  }
+  return Result<std::size_t>::success(static_cast<std::size_t>(value));
+}
+
+Result<index::IndexConfig> parse_index_config(const Json& manifest) {
+  const Json& index_json = manifest.at("index");
+  if (!index_json.is_object()) {
+    return Result<index::IndexConfig>::failure(
+        corruption("collection manifest index must be an object"));
+  }
+  const auto type = index_json.at("type").get<std::string>();
+  if (type == "exact") {
+    return Result<index::IndexConfig>::success({});
+  }
+  if (type != "hnsw") {
+    return Result<index::IndexConfig>::failure(
+        corruption("collection manifest index type is unsupported"));
+  }
+
+  auto m = manifest_size(index_json, "m");
+  auto ef_construction = manifest_size(index_json, "ef_construction");
+  auto ef_search = manifest_size(index_json, "ef_search");
+  if (!m) {
+    return Result<index::IndexConfig>::failure(m.error());
+  }
+  if (!ef_construction) {
+    return Result<index::IndexConfig>::failure(ef_construction.error());
+  }
+  if (!ef_search) {
+    return Result<index::IndexConfig>::failure(ef_search.error());
+  }
+  return Result<index::IndexConfig>::success({
+      .type = index::IndexType::kHnsw,
+      .hnsw =
+          {
+              .m = m.value(),
+              .ef_construction = ef_construction.value(),
+              .ef_search = ef_search.value(),
+              .seed = index_json.at("seed").get<std::uint64_t>(),
+          },
+  });
+}
+
+Json index_json(const index::IndexConfig& config) {
+  if (config.type == index::IndexType::kExact) {
+    return {{"type", "exact"}};
+  }
+  return {
+      {"type", "hnsw"},
+      {"m", config.hnsw.m},
+      {"ef_construction", config.hnsw.ef_construction},
+      {"ef_search", config.hnsw.ef_search},
+      {"seed", config.hnsw.seed},
+  };
+}
+
 Result<CollectionConfig> read_manifest(const std::filesystem::path& directory,
                                        std::string_view expected_name) {
   auto contents = read_small_file(directory / kManifestFilename, kMaxManifestBytes);
@@ -283,15 +347,16 @@ Result<CollectionConfig> read_manifest(const std::filesystem::path& directory,
     if (!metric) {
       return Result<CollectionConfig>::failure(metric.error());
     }
-    if (manifest.at("index").at("type").get<std::string>() != "exact") {
-      return Result<CollectionConfig>::failure(
-          corruption("collection manifest index type is unsupported"));
+    auto index_config = parse_index_config(manifest);
+    if (!index_config) {
+      return Result<CollectionConfig>::failure(index_config.error());
     }
 
     CollectionConfig config{
         .name = name,
         .dimensions = static_cast<std::size_t>(dimensions_u64),
         .metric = metric.value(),
+        .index = index_config.value(),
     };
     auto validated = Collection::create(config);
     if (!validated) {
@@ -315,7 +380,7 @@ Json manifest_json(const CollectionConfig& config) {
       {"name", config.name},
       {"dimensions", config.dimensions},
       {"distance_metric", vector::to_string(config.metric)},
-      {"index", {{"type", "exact"}}},
+      {"index", index_json(config.index)},
       {"created_at_unix_ms", created_at},
   };
 }

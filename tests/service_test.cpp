@@ -14,6 +14,8 @@
 
 #include "rune/collection.hpp"
 #include "rune/error.hpp"
+#include "rune/index/index_config.hpp"
+#include "rune/index/vector_index.hpp"
 #include "rune/metadata.hpp"
 #include "rune/service/rune_service.hpp"
 #include "rune/storage/storage_engine.hpp"
@@ -300,6 +302,55 @@ TEST(RuneServiceTest, RestoresPersistentCollectionsAndRecordLifecycle) {
   const auto reused_id = reopened.value()->insert("papers", "second", kReplacement);
   ASSERT_FALSE(reused_id);
   EXPECT_EQ(reused_id.error().code, ErrorCode::kDuplicateId);
+}
+
+TEST(RuneServiceTest, RebuildsHnswGraphFromPersistentMutations) {
+  TempDataDirectory data_directory;
+  const rune::index::IndexConfig index_config{
+      .type = rune::index::IndexType::kHnsw,
+      .hnsw =
+          {
+              .m = 8,
+              .ef_construction = 64,
+              .ef_search = 24,
+              .seed = 2026,
+          },
+  };
+  {
+    auto opened = RuneService::open(data_directory.path());
+    ASSERT_TRUE(opened);
+    ASSERT_TRUE(opened.value()->create_collection({
+        .name = "points",
+        .dimensions = 2,
+        .metric = DistanceMetric::kEuclidean,
+        .index = index_config,
+    }));
+    for (std::size_t point = 0; point < 100; ++point) {
+      const std::array<float, 2> vector{
+          static_cast<float>(point), static_cast<float>(point % 7U)};
+      ASSERT_TRUE(opened.value()->insert(
+          "points", "point-" + std::to_string(point), vector));
+    }
+    ASSERT_TRUE(opened.value()->delete_record("points", "point-50"));
+    ASSERT_TRUE(opened.value()->close());
+  }
+
+  auto reopened = RuneService::open(data_directory.path());
+  ASSERT_TRUE(reopened);
+  const auto inspected = reopened.value()->get_collection("points");
+  ASSERT_TRUE(inspected);
+  EXPECT_EQ(inspected.value().config.index, index_config);
+  EXPECT_EQ(inspected.value().active_records, 99U);
+  EXPECT_EQ(inspected.value().allocated_records, 100U);
+
+  const std::array<float, 2> query{50.0F, 1.0F};
+  const auto searched = reopened.value()->search(
+      "points", query, 5, nullptr, {.ef_search = 32});
+  ASSERT_TRUE(searched);
+  ASSERT_EQ(searched.value().size(), 5U);
+  EXPECT_TRUE(std::ranges::none_of(searched.value(), [](const auto& result) {
+    return result.external_id == "point-50";
+  }));
 }
 
 TEST(RuneServiceTest, RejectsSemanticallyInvalidMutationHistory) {
