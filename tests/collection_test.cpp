@@ -1,0 +1,274 @@
+#include <gtest/gtest.h>
+
+#include <array>
+#include <cstddef>
+#include <limits>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "rune/collection.hpp"
+#include "rune/error.hpp"
+#include "rune/vector/distance.hpp"
+
+namespace {
+
+using rune::Collection;
+using rune::CollectionConfig;
+using rune::ErrorCode;
+using rune::vector::DistanceMetric;
+
+TEST(CollectionTest, ValidatesCollectionConfiguration) {
+  auto valid = Collection::create(
+      CollectionConfig{.name = "research-papers_2026", .dimensions = 384,
+                       .metric = DistanceMetric::kCosine});
+  auto uppercase = Collection::create(
+      CollectionConfig{.name = "Papers", .dimensions = 384,
+                       .metric = DistanceMetric::kCosine});
+  auto path = Collection::create(
+      CollectionConfig{.name = "../papers", .dimensions = 384,
+                       .metric = DistanceMetric::kCosine});
+  auto zero_dimensions = Collection::create(
+      CollectionConfig{.name = "papers", .dimensions = 0,
+                       .metric = DistanceMetric::kCosine});
+  auto excessive_dimensions = Collection::create(
+      CollectionConfig{.name = "papers", .dimensions = rune::kMaxVectorDimensions + 1,
+                       .metric = DistanceMetric::kCosine});
+
+  EXPECT_TRUE(valid);
+  ASSERT_FALSE(uppercase);
+  ASSERT_FALSE(path);
+  ASSERT_FALSE(zero_dimensions);
+  ASSERT_FALSE(excessive_dimensions);
+  EXPECT_EQ(uppercase.error().code, ErrorCode::kInvalidArgument);
+  EXPECT_EQ(path.error().code, ErrorCode::kInvalidArgument);
+  EXPECT_EQ(zero_dimensions.error().code, ErrorCode::kInvalidArgument);
+  EXPECT_EQ(excessive_dimensions.error().code, ErrorCode::kInvalidArgument);
+}
+
+TEST(CollectionTest, InsertsAndRetrievesRecordSnapshot) {
+  auto created = Collection::create(
+      CollectionConfig{.name = "papers", .dimensions = 3,
+                       .metric = DistanceMetric::kEuclidean});
+  ASSERT_TRUE(created);
+  auto collection = std::move(created).value();
+  std::array<float, 3> values{1.0F, 2.0F, 3.0F};
+
+  const auto inserted = collection.insert("paper-001", values);
+  values[0] = 99.0F;
+  const auto retrieved = collection.get("paper-001");
+
+  ASSERT_TRUE(inserted);
+  ASSERT_TRUE(retrieved);
+  EXPECT_EQ(inserted.value().value, 0U);
+  EXPECT_EQ(retrieved.value().internal_id, inserted.value());
+  EXPECT_EQ(retrieved.value().external_id, "paper-001");
+  EXPECT_EQ(retrieved.value().vector, (std::vector<float>{1.0F, 2.0F, 3.0F}));
+  EXPECT_FALSE(retrieved.value().deleted);
+  EXPECT_EQ(collection.active_size(), 1U);
+  EXPECT_EQ(collection.allocated_size(), 1U);
+}
+
+TEST(CollectionTest, RejectsInvalidRecordIdsWithoutMutation) {
+  auto created = Collection::create(
+      CollectionConfig{.name = "papers", .dimensions = 2,
+                       .metric = DistanceMetric::kEuclidean});
+  ASSERT_TRUE(created);
+  auto collection = std::move(created).value();
+  constexpr std::array<float, 2> kValues{1.0F, 2.0F};
+  const std::string too_long(rune::kMaxExternalIdBytes + 1, 'a');
+
+  const auto empty = collection.insert("", kValues);
+  const auto control = collection.insert("paper\n001", kValues);
+  const auto excessive = collection.insert(too_long, kValues);
+
+  ASSERT_FALSE(empty);
+  ASSERT_FALSE(control);
+  ASSERT_FALSE(excessive);
+  EXPECT_EQ(empty.error().code, ErrorCode::kInvalidArgument);
+  EXPECT_EQ(control.error().code, ErrorCode::kInvalidArgument);
+  EXPECT_EQ(excessive.error().code, ErrorCode::kInvalidArgument);
+  EXPECT_EQ(collection.active_size(), 0U);
+  EXPECT_EQ(collection.allocated_size(), 0U);
+}
+
+TEST(CollectionTest, RejectsInvalidVectorsWithoutMutation) {
+  auto created = Collection::create(
+      CollectionConfig{.name = "papers", .dimensions = 2,
+                       .metric = DistanceMetric::kCosine});
+  ASSERT_TRUE(created);
+  auto collection = std::move(created).value();
+  constexpr std::array<float, 1> kWrongDimensions{1.0F};
+  constexpr std::array<float, 2> kZero{};
+  constexpr std::array<float, 2> kNonFinite{1.0F,
+                                            std::numeric_limits<float>::infinity()};
+
+  const auto wrong_dimensions = collection.insert("wrong-dimensions", kWrongDimensions);
+  const auto zero = collection.insert("zero", kZero);
+  const auto non_finite = collection.insert("non-finite", kNonFinite);
+
+  ASSERT_FALSE(wrong_dimensions);
+  ASSERT_FALSE(zero);
+  ASSERT_FALSE(non_finite);
+  EXPECT_EQ(wrong_dimensions.error().code, ErrorCode::kDimensionMismatch);
+  EXPECT_EQ(zero.error().code, ErrorCode::kZeroNormVector);
+  EXPECT_EQ(non_finite.error().code, ErrorCode::kNonFiniteVector);
+  EXPECT_EQ(collection.active_size(), 0U);
+  EXPECT_EQ(collection.allocated_size(), 0U);
+}
+
+TEST(CollectionTest, RejectsDuplicateIdsIncludingDeletedIds) {
+  auto created = Collection::create(
+      CollectionConfig{.name = "papers", .dimensions = 2,
+                       .metric = DistanceMetric::kEuclidean});
+  ASSERT_TRUE(created);
+  auto collection = std::move(created).value();
+  constexpr std::array<float, 2> kFirst{1.0F, 2.0F};
+  constexpr std::array<float, 2> kSecond{3.0F, 4.0F};
+
+  ASSERT_TRUE(collection.insert("paper-001", kFirst));
+  const auto active_duplicate = collection.insert("paper-001", kSecond);
+  ASSERT_TRUE(collection.remove("paper-001"));
+  const auto deleted_duplicate = collection.insert("paper-001", kSecond);
+
+  ASSERT_FALSE(active_duplicate);
+  ASSERT_FALSE(deleted_duplicate);
+  EXPECT_EQ(active_duplicate.error().code, ErrorCode::kDuplicateId);
+  EXPECT_EQ(deleted_duplicate.error().code, ErrorCode::kDuplicateId);
+  EXPECT_EQ(collection.active_size(), 0U);
+  EXPECT_EQ(collection.allocated_size(), 1U);
+}
+
+TEST(CollectionTest, LogicalDeleteHidesRecordFromReadsAndSearch) {
+  auto created = Collection::create(
+      CollectionConfig{.name = "papers", .dimensions = 2,
+                       .metric = DistanceMetric::kEuclidean});
+  ASSERT_TRUE(created);
+  auto collection = std::move(created).value();
+  constexpr std::array<float, 2> kDeleted{0.0F, 0.0F};
+  constexpr std::array<float, 2> kActive{2.0F, 2.0F};
+  constexpr std::array<float, 2> kQuery{0.0F, 0.0F};
+  ASSERT_TRUE(collection.insert("deleted", kDeleted));
+  ASSERT_TRUE(collection.insert("active", kActive));
+
+  ASSERT_TRUE(collection.remove("deleted"));
+  const auto retrieved = collection.get("deleted");
+  const auto removed_again = collection.remove("deleted");
+  const auto searched = collection.search(kQuery, 2);
+
+  ASSERT_FALSE(retrieved);
+  ASSERT_FALSE(removed_again);
+  ASSERT_TRUE(searched);
+  EXPECT_EQ(retrieved.error().code, ErrorCode::kRecordNotFound);
+  EXPECT_EQ(removed_again.error().code, ErrorCode::kRecordNotFound);
+  ASSERT_EQ(searched.value().size(), 1U);
+  EXPECT_EQ(searched.value()[0].external_id, "active");
+  EXPECT_EQ(collection.active_size(), 1U);
+  EXPECT_EQ(collection.allocated_size(), 2U);
+}
+
+TEST(CollectionTest, ExactSearchMaintainsBoundedSortedTopKWithStableTies) {
+  auto created = Collection::create(
+      CollectionConfig{.name = "numbers", .dimensions = 1,
+                       .metric = DistanceMetric::kEuclidean});
+  ASSERT_TRUE(created);
+  auto collection = std::move(created).value();
+  constexpr std::array<float, 1> kZero{0.0F};
+  constexpr std::array<float, 1> kThree{3.0F};
+  constexpr std::array<float, 1> kFive{5.0F};
+  constexpr std::array<float, 1> kTen{10.0F};
+  constexpr std::array<float, 1> kQuery{4.0F};
+  ASSERT_TRUE(collection.insert("zero", kZero));
+  ASSERT_TRUE(collection.insert("three", kThree));
+  ASSERT_TRUE(collection.insert("five", kFive));
+  ASSERT_TRUE(collection.insert("ten", kTen));
+
+  const auto searched = collection.search(kQuery, 3);
+
+  ASSERT_TRUE(searched);
+  ASSERT_EQ(searched.value().size(), 3U);
+  EXPECT_EQ(searched.value()[0].external_id, "three");
+  EXPECT_DOUBLE_EQ(searched.value()[0].distance, 1.0);
+  EXPECT_EQ(searched.value()[1].external_id, "five");
+  EXPECT_DOUBLE_EQ(searched.value()[1].distance, 1.0);
+  EXPECT_EQ(searched.value()[2].external_id, "zero");
+  EXPECT_DOUBLE_EQ(searched.value()[2].distance, 16.0);
+}
+
+TEST(CollectionTest, SearchUsesMetricSpecificLowerIsBetterDistances) {
+  auto cosine_created = Collection::create(
+      CollectionConfig{.name = "cosine", .dimensions = 2,
+                       .metric = DistanceMetric::kCosine});
+  auto dot_created = Collection::create(
+      CollectionConfig{.name = "dot", .dimensions = 2,
+                       .metric = DistanceMetric::kDotProduct});
+  ASSERT_TRUE(cosine_created);
+  ASSERT_TRUE(dot_created);
+  auto cosine = std::move(cosine_created).value();
+  auto dot = std::move(dot_created).value();
+  constexpr std::array<float, 2> kQuery{1.0F, 0.0F};
+  constexpr std::array<float, 2> kAligned{2.0F, 0.0F};
+  constexpr std::array<float, 2> kOrthogonal{0.0F, 1.0F};
+  constexpr std::array<float, 2> kLargerDot{5.0F, 1.0F};
+  ASSERT_TRUE(cosine.insert("orthogonal", kOrthogonal));
+  ASSERT_TRUE(cosine.insert("aligned", kAligned));
+  ASSERT_TRUE(dot.insert("aligned", kAligned));
+  ASSERT_TRUE(dot.insert("larger", kLargerDot));
+
+  const auto cosine_results = cosine.search(kQuery, 2);
+  const auto dot_results = dot.search(kQuery, 2);
+
+  ASSERT_TRUE(cosine_results);
+  ASSERT_TRUE(dot_results);
+  EXPECT_EQ(cosine_results.value()[0].external_id, "aligned");
+  EXPECT_DOUBLE_EQ(cosine_results.value()[0].distance, 0.0);
+  EXPECT_EQ(dot_results.value()[0].external_id, "larger");
+  EXPECT_DOUBLE_EQ(dot_results.value()[0].distance, -5.0);
+}
+
+TEST(CollectionTest, SearchValidatesTopKAndQuery) {
+  auto created = Collection::create(
+      CollectionConfig{.name = "papers", .dimensions = 2,
+                       .metric = DistanceMetric::kEuclidean});
+  ASSERT_TRUE(created);
+  const auto collection = std::move(created).value();
+  constexpr std::array<float, 2> kValid{1.0F, 2.0F};
+  constexpr std::array<float, 1> kWrongDimensions{1.0F};
+
+  const auto zero_top_k = collection.search(kValid, 0);
+  const auto wrong_dimensions = collection.search(kWrongDimensions, 1);
+
+  ASSERT_FALSE(zero_top_k);
+  ASSERT_FALSE(wrong_dimensions);
+  EXPECT_EQ(zero_top_k.error().code, ErrorCode::kInvalidTopK);
+  EXPECT_EQ(wrong_dimensions.error().code, ErrorCode::kDimensionMismatch);
+}
+
+TEST(CollectionTest, HandlesOneHundredThousandRecords) {
+  constexpr std::size_t kRecordCount = 100'000;
+  auto created = Collection::create(
+      CollectionConfig{.name = "scale", .dimensions = 2,
+                       .metric = DistanceMetric::kEuclidean});
+  ASSERT_TRUE(created);
+  auto collection = std::move(created).value();
+
+  for (std::size_t index = 0; index < kRecordCount; ++index) {
+    const std::array<float, 2> vector{static_cast<float>(index), 1.0F};
+    ASSERT_TRUE(collection.insert("record-" + std::to_string(index), vector));
+  }
+
+  const auto retrieved = collection.get("record-54321");
+  constexpr std::array<float, 2> kQuery{99'999.0F, 1.0F};
+  const auto searched = collection.search(kQuery, 1);
+  ASSERT_TRUE(collection.remove("record-50000"));
+
+  ASSERT_TRUE(retrieved);
+  ASSERT_TRUE(searched);
+  EXPECT_FLOAT_EQ(retrieved.value().vector[0], 54'321.0F);
+  ASSERT_EQ(searched.value().size(), 1U);
+  EXPECT_EQ(searched.value()[0].external_id, "record-99999");
+  EXPECT_EQ(collection.active_size(), kRecordCount - 1);
+  EXPECT_EQ(collection.allocated_size(), kRecordCount);
+}
+
+}  // namespace

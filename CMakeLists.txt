@@ -57,6 +57,7 @@ if(BUILD_TESTING)
 
   add_executable(
     rune_tests
+    tests/collection_test.cpp
     tests/distance_test.cpp
     tests/validation_test.cpp
     tests/version_test.cpp
