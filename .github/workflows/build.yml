@@ -1,0 +1,43 @@
+name: build
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build-and-test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - macos-latest
+          - ubuntu-latest
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: configure
+        run: cmake --preset dev -DRUNE_WARNINGS_AS_ERRORS=ON
+
+      - name: build
+        run: cmake --build --preset dev --parallel
+
+      - name: test
+        run: ctest --preset dev
+
+  sanitizers:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: configure
+        run: cmake --preset asan
+
+      - name: build
+        run: cmake --build --preset asan --parallel
+
+      - name: test
+        run: ctest --preset asan
