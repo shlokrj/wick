@@ -13,6 +13,6 @@ wrapping another vector database.
 - cpp-httplib
 - nlohmann/json
 - GoogleTest
-- Custom append-only binary storage and HNSW index formats
+- Custom append-only binary storage, redo WAL, and HNSW index formats
 - AddressSanitizer and UndefinedBehaviorSanitizer
 - GitHub Actions on macOS and Ubuntu
