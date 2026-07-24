@@ -124,6 +124,43 @@ TEST(HnswIndexTest, HandlesSmallCollectionsDuplicateVectorsAndLargeTopK) {
   EXPECT_DOUBLE_EQ(searched.value()[1].distance, 0.0);
 }
 
+TEST(HnswIndexTest, UsesConfiguredCosineAndDotProductDistances) {
+  auto cosine_created = Collection::create({
+      .name = "cosine",
+      .dimensions = 2,
+      .metric = DistanceMetric::kCosine,
+      .index = hnsw_config(),
+  });
+  auto dot_created = Collection::create({
+      .name = "dot",
+      .dimensions = 2,
+      .metric = DistanceMetric::kDotProduct,
+      .index = hnsw_config(),
+  });
+  ASSERT_TRUE(cosine_created);
+  ASSERT_TRUE(dot_created);
+  Collection cosine = std::move(cosine_created).value();
+  Collection dot = std::move(dot_created).value();
+
+  ASSERT_TRUE(cosine.insert("aligned", std::array<float, 2>{2.0F, 0.0F}));
+  ASSERT_TRUE(
+      cosine.insert("orthogonal", std::array<float, 2>{0.0F, 1.0F}));
+  ASSERT_TRUE(dot.insert("strong", std::array<float, 2>{3.0F, 0.0F}));
+  ASSERT_TRUE(dot.insert("weak", std::array<float, 2>{1.0F, 0.0F}));
+  ASSERT_TRUE(dot.insert("opposite", std::array<float, 2>{-1.0F, 0.0F}));
+
+  const std::array<float, 2> query{1.0F, 0.0F};
+  const auto cosine_results = cosine.search(query, 2);
+  const auto dot_results = dot.search(query, 3);
+  ASSERT_TRUE(cosine_results);
+  ASSERT_TRUE(dot_results);
+  EXPECT_EQ(cosine_results.value()[0].external_id, "aligned");
+  EXPECT_DOUBLE_EQ(cosine_results.value()[0].distance, 0.0);
+  EXPECT_EQ(dot_results.value()[0].external_id, "strong");
+  EXPECT_DOUBLE_EQ(dot_results.value()[0].distance, -3.0);
+  EXPECT_EQ(dot_results.value()[2].external_id, "opposite");
+}
+
 TEST(HnswIndexTest, TombstonesRemainTraversableAndAreNotReturned) {
   auto created = Collection::create({
       .name = "deletions",
