@@ -22,6 +22,8 @@
 
 #include "rune/collection.hpp"
 #include "rune/error.hpp"
+#include "rune/index/index_config.hpp"
+#include "rune/index/vector_index.hpp"
 #include "rune/metadata.hpp"
 #include "rune/record.hpp"
 #include "rune/result.hpp"
@@ -220,29 +222,82 @@ Result<vector::DistanceMetric> parse_metric(std::string_view value) {
        "distance_metric must be one of: cosine, euclidean, dot_product"});
 }
 
-Status validate_exact_index(const Json& object) {
+Result<index::IndexConfig> parse_index_config(const Json& object) {
   const auto iterator = object.find("index");
   if (iterator == object.end()) {
-    return Status::success();
+    return Result<index::IndexConfig>::success({});
   }
   if (!iterator->is_object()) {
-    return Status::failure(
+    return Result<index::IndexConfig>::failure(
         {ErrorCode::kInvalidArgument, "field 'index' must be an object"});
-  }
-  constexpr std::array<std::string_view, 1> kAllowedIndexFields{"type"};
-  const auto fields_status = reject_unknown_fields(*iterator, kAllowedIndexFields);
-  if (!fields_status) {
-    return fields_status;
   }
   const auto type = required_string(*iterator, "type");
   if (!type) {
-    return Status::failure(type.error());
+    return Result<index::IndexConfig>::failure(type.error());
   }
-  if (type.value() != "exact") {
-    return Status::failure(
-        {ErrorCode::kInvalidArgument, "only the exact index is available in Phase 2"});
+  if (type.value() == "exact") {
+    constexpr std::array<std::string_view, 1> kAllowedExactFields{"type"};
+    const auto fields_status =
+        reject_unknown_fields(*iterator, kAllowedExactFields);
+    if (!fields_status) {
+      return Result<index::IndexConfig>::failure(fields_status.error());
+    }
+    return Result<index::IndexConfig>::success({});
   }
-  return Status::success();
+  if (type.value() != "hnsw") {
+    return Result<index::IndexConfig>::failure(
+        {ErrorCode::kInvalidArgument,
+         "index type must be one of: exact, hnsw"});
+  }
+
+  constexpr std::array<std::string_view, 5> kAllowedHnswFields{
+      "type", "m", "ef_construction", "ef_search", "seed"};
+  const auto fields_status =
+      reject_unknown_fields(*iterator, kAllowedHnswFields);
+  if (!fields_status) {
+    return Result<index::IndexConfig>::failure(fields_status.error());
+  }
+
+  index::HnswConfig hnsw;
+  const auto parse_optional = [&](std::string_view field,
+                                  std::size_t& destination) -> Status {
+    if (!iterator->contains(std::string(field))) {
+      return Status::success();
+    }
+    auto value = required_size(*iterator, field);
+    if (!value) {
+      return Status::failure(value.error());
+    }
+    destination = value.value();
+    return Status::success();
+  };
+  for (const auto [field, destination] :
+       std::array<std::pair<std::string_view, std::size_t*>, 3>{
+           std::pair{"m", &hnsw.m},
+           std::pair{"ef_construction", &hnsw.ef_construction},
+           std::pair{"ef_search", &hnsw.ef_search}}) {
+    const auto status = parse_optional(field, *destination);
+    if (!status) {
+      return Result<index::IndexConfig>::failure(status.error());
+    }
+  }
+  if (iterator->contains("seed")) {
+    auto seed = required_size(*iterator, "seed");
+    if (!seed) {
+      return Result<index::IndexConfig>::failure(seed.error());
+    }
+    hnsw.seed = static_cast<std::uint64_t>(seed.value());
+  }
+
+  index::IndexConfig config{
+      .type = index::IndexType::kHnsw,
+      .hnsw = hnsw,
+  };
+  const auto status = index::validate_config(config);
+  if (!status) {
+    return Result<index::IndexConfig>::failure(status.error());
+  }
+  return Result<index::IndexConfig>::success(config);
 }
 
 Result<CollectionConfig> parse_collection_config(const Json& body) {
@@ -269,16 +324,30 @@ Result<CollectionConfig> parse_collection_config(const Json& body) {
   if (!metric) {
     return Result<CollectionConfig>::failure(metric.error());
   }
-  const auto index_status = validate_exact_index(body);
-  if (!index_status) {
-    return Result<CollectionConfig>::failure(index_status.error());
+  auto index_config = parse_index_config(body);
+  if (!index_config) {
+    return Result<CollectionConfig>::failure(index_config.error());
   }
 
   return Result<CollectionConfig>::success({
       .name = std::move(name).value(),
       .dimensions = dimensions.value(),
       .metric = metric.value(),
+      .index = std::move(index_config).value(),
   });
+}
+
+Json index_json(const index::IndexConfig& config) {
+  if (config.type == index::IndexType::kExact) {
+    return {{"type", "exact"}};
+  }
+  return {
+      {"type", "hnsw"},
+      {"m", config.hnsw.m},
+      {"ef_construction", config.hnsw.ef_construction},
+      {"ef_search", config.hnsw.ef_search},
+      {"seed", config.hnsw.seed},
+  };
 }
 
 Json collection_json(const CollectionInfo& collection) {
@@ -286,7 +355,7 @@ Json collection_json(const CollectionInfo& collection) {
       {"name", collection.config.name},
       {"dimensions", collection.config.dimensions},
       {"distance_metric", vector::to_string(collection.config.metric)},
-      {"index", {{"type", "exact"}}},
+      {"index", index_json(collection.config.index)},
       {"active_records", collection.active_records},
       {"allocated_records", collection.allocated_records},
   };
@@ -425,8 +494,9 @@ void search(RuneService& service, std::string_view collection,
   if (!body) {
     return;
   }
-  constexpr std::array<std::string_view, 5> kAllowedFields{
-      "vector", "top_k", "filter", "include_vector", "include_metadata"};
+  constexpr std::array<std::string_view, 6> kAllowedFields{
+      "vector", "top_k", "filter", "include_vector", "include_metadata",
+      "ef_search"};
   const auto fields_status = reject_unknown_fields(*body, kAllowedFields);
   if (!fields_status) {
     respond_error(response, fields_status.error());
@@ -466,11 +536,20 @@ void search(RuneService& service, std::string_view collection,
     }
     filter = std::move(parsed_filter).value();
   }
+  index::SearchOptions search_options;
+  if (body->contains("ef_search")) {
+    auto ef_search = required_size(*body, "ef_search");
+    if (!ef_search) {
+      respond_error(response, ef_search.error());
+      return;
+    }
+    search_options.ef_search = ef_search.value();
+  }
 
   const auto started = std::chrono::steady_clock::now();
   const auto searched =
       service.search(collection, std::move(vector).value(), top_k.value(),
-                     filter ? &*filter : nullptr);
+                     filter ? &*filter : nullptr, search_options);
   if (!searched) {
     respond_error(response, searched.error());
     return;

@@ -293,6 +293,68 @@ TEST_F(HttpApiTest, SearchesExactIndexAndOptionallyReturnsVectors) {
   EXPECT_TRUE(body["search_time_ms"].is_number());
 }
 
+TEST_F(HttpApiTest, CreatesAndSearchesHnswCollections) {
+  auto http = client();
+  const Json create_request{
+      {"name", "points"},
+      {"dimensions", 2},
+      {"distance_metric", "euclidean"},
+      {"index",
+       {
+           {"type", "hnsw"},
+           {"m", 4},
+           {"ef_construction", 32},
+           {"ef_search", 8},
+           {"seed", 2026},
+       }},
+  };
+  const auto created = http.Post("/v1/collections", create_request.dump(),
+                                 "application/json");
+  ASSERT_TRUE(created);
+  ASSERT_EQ(created->status, 201);
+  const Json index = parse_body(created)["collection"]["index"];
+  EXPECT_EQ(index["type"], "hnsw");
+  EXPECT_EQ(index["m"], 4);
+  EXPECT_EQ(index["ef_construction"], 32);
+  EXPECT_EQ(index["ef_search"], 8);
+  EXPECT_EQ(index["seed"], 2026);
+
+  for (std::size_t point = 0; point < 24; ++point) {
+    const Json record{
+        {"id", "point-" + std::to_string(point)},
+        {"vector", {static_cast<double>(point), 0.0}},
+    };
+    const auto inserted = http.Post("/v1/collections/points/records",
+                                    record.dump(), "application/json");
+    ASSERT_TRUE(inserted);
+    ASSERT_EQ(inserted->status, 201);
+  }
+  const Json search_request{
+      {"vector", {10.0, 0.0}},
+      {"top_k", 3},
+      {"ef_search", 16},
+  };
+  const auto searched = http.Post("/v1/collections/points/search",
+                                  search_request.dump(), "application/json");
+  ASSERT_TRUE(searched);
+  ASSERT_EQ(searched->status, 200);
+  const Json results = parse_body(searched)["results"];
+  ASSERT_EQ(results.size(), 3U);
+  EXPECT_EQ(results[0]["id"], "point-10");
+  EXPECT_DOUBLE_EQ(results[0]["distance"].get<double>(), 0.0);
+
+  const Json invalid_breadth{
+      {"vector", {10.0, 0.0}},
+      {"top_k", 1},
+      {"ef_search", 0},
+  };
+  const auto invalid = http.Post("/v1/collections/points/search",
+                                 invalid_breadth.dump(), "application/json");
+  ASSERT_TRUE(invalid);
+  EXPECT_EQ(invalid->status, 422);
+  EXPECT_EQ(parse_body(invalid)["error"]["code"], "INVALID_ARGUMENT");
+}
+
 TEST_F(HttpApiTest, ReturnsStructuredRequestValidationErrors) {
   auto http = client();
 
@@ -305,13 +367,13 @@ TEST_F(HttpApiTest, ReturnsStructuredRequestValidationErrors) {
       {"name", "papers"},
       {"dimensions", 3},
       {"distance_metric", "cosine"},
-      {"index", {{"type", "hnsw"}}},
+      {"index", {{"type", "hnsw"}, {"m", 1}}},
   };
-  const auto unsupported =
+  const auto invalid_hnsw =
       http.Post("/v1/collections", hnsw.dump(), "application/json");
-  ASSERT_TRUE(unsupported);
-  EXPECT_EQ(unsupported->status, 422);
-  EXPECT_EQ(parse_body(unsupported)["error"]["code"], "INVALID_ARGUMENT");
+  ASSERT_TRUE(invalid_hnsw);
+  EXPECT_EQ(invalid_hnsw->status, 422);
+  EXPECT_EQ(parse_body(invalid_hnsw)["error"]["code"], "INVALID_ARGUMENT");
 
   ASSERT_TRUE(create_collection(http));
   const Json wrong_dimensions{{"id", "record"}, {"vector", {1.0, 2.0}}};
@@ -327,6 +389,19 @@ TEST_F(HttpApiTest, ReturnsStructuredRequestValidationErrors) {
   ASSERT_TRUE(top_k);
   EXPECT_EQ(top_k->status, 422);
   EXPECT_EQ(parse_body(top_k)["error"]["code"], "INVALID_TOP_K");
+
+  const Json exact_with_ef{
+      {"vector", {1.0, 2.0, 3.0}},
+      {"top_k", 1},
+      {"ef_search", 8},
+  };
+  const auto invalid_exact_option =
+      http.Post("/v1/collections/papers/search", exact_with_ef.dump(),
+                "application/json");
+  ASSERT_TRUE(invalid_exact_option);
+  EXPECT_EQ(invalid_exact_option->status, 422);
+  EXPECT_EQ(parse_body(invalid_exact_option)["error"]["code"],
+            "INVALID_ARGUMENT");
 
   const Json invalid_metadata{
       {"id", "nested"},
