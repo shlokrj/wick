@@ -45,7 +45,12 @@ target_link_libraries(rune_core PRIVATE nlohmann_json::nlohmann_json)
 rune_set_project_warnings(rune_core)
 rune_enable_sanitizers(rune_core)
 
-add_library(rune_http STATIC src/api/http_server.cpp)
+add_library(
+  rune_http
+  STATIC
+    src/api/http_server.cpp
+    src/api/metadata_json.cpp
+)
 add_library(rune::http ALIAS rune_http)
 target_include_directories(
   rune_http

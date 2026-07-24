@@ -162,6 +162,7 @@ TEST_F(HttpApiTest, SupportsRecordLifecycleAndDuplicateErrors) {
   const Json retrieved_body = parse_body(retrieved);
   EXPECT_EQ(retrieved_body["record"]["id"], "point-1");
   EXPECT_EQ(retrieved_body["record"]["vector"], Json({1.0, 2.0}));
+  EXPECT_EQ(retrieved_body["record"]["metadata"], Json::object());
   EXPECT_TRUE(retrieved_body["record"]["created_at_unix_ms"].is_number_integer());
 
   const auto deleted = http.Delete("/v1/collections/points/records/point-1");
@@ -172,6 +173,93 @@ TEST_F(HttpApiTest, SupportsRecordLifecycleAndDuplicateErrors) {
   ASSERT_TRUE(missing);
   EXPECT_EQ(missing->status, 404);
   EXPECT_EQ(parse_body(missing)["error"]["code"], "RECORD_NOT_FOUND");
+}
+
+TEST_F(HttpApiTest, FiltersSearchAndOptionallyReturnsMetadata) {
+  auto http = client();
+  ASSERT_TRUE(create_collection(http, "papers", 2, "euclidean"));
+  const Json biology_recent{
+      {"id", "biology-recent"},
+      {"vector", {1.0, 0.0}},
+      {"metadata",
+       {
+           {"field", "biology"},
+           {"year", 2025},
+           {"peer_reviewed", true},
+           {"tags", {"biology", "vision"}},
+       }},
+  };
+  const Json physics_closest{
+      {"id", "physics-closest"},
+      {"vector", {0.0, 0.0}},
+      {"metadata",
+       {
+           {"field", "physics"},
+           {"year", 2026},
+           {"peer_reviewed", true},
+       }},
+  };
+  const Json biology_old{
+      {"id", "biology-old"},
+      {"vector", {2.0, 0.0}},
+      {"metadata",
+       {
+           {"field", "biology"},
+           {"year", 2023},
+           {"peer_reviewed", false},
+       }},
+  };
+  for (const auto* record :
+       {&biology_recent, &physics_closest, &biology_old}) {
+    const auto inserted = http.Post("/v1/collections/papers/records",
+                                    record->dump(), "application/json");
+    ASSERT_TRUE(inserted);
+    ASSERT_EQ(inserted->status, 201);
+  }
+  const Json request{
+      {"vector", {0.0, 0.0}},
+      {"top_k", 10},
+      {"include_metadata", true},
+      {"filter",
+       {{"and",
+         {
+             {
+                 {"field", "field"},
+                 {"operator", "eq"},
+                 {"value", "biology"},
+             },
+             {{"or",
+               {
+                   {
+                       {"field", "year"},
+                       {"operator", "gte"},
+                       {"value", 2024},
+                   },
+                   {
+                       {"field", "tags"},
+                       {"operator", "contains"},
+                       {"value", "featured"},
+                   },
+               }}},
+         }}}},
+  };
+
+  const auto searched = http.Post("/v1/collections/papers/search",
+                                  request.dump(), "application/json");
+
+  ASSERT_TRUE(searched);
+  EXPECT_EQ(searched->status, 200);
+  const Json body = parse_body(searched);
+  ASSERT_EQ(body["results"].size(), 1U);
+  EXPECT_EQ(body["results"][0]["id"], "biology-recent");
+  EXPECT_EQ(body["results"][0]["metadata"]["field"], "biology");
+  EXPECT_EQ(body["results"][0]["metadata"]["year"], 2025);
+
+  const auto retrieved =
+      http.Get("/v1/collections/papers/records/biology-recent");
+  ASSERT_TRUE(retrieved);
+  EXPECT_EQ(parse_body(retrieved)["record"]["metadata"]["tags"],
+            Json({"biology", "vision"}));
 }
 
 TEST_F(HttpApiTest, SearchesExactIndexAndOptionallyReturnsVectors) {
@@ -237,6 +325,35 @@ TEST_F(HttpApiTest, ReturnsStructuredRequestValidationErrors) {
   ASSERT_TRUE(top_k);
   EXPECT_EQ(top_k->status, 422);
   EXPECT_EQ(parse_body(top_k)["error"]["code"], "INVALID_TOP_K");
+
+  const Json invalid_metadata{
+      {"id", "nested"},
+      {"vector", {1.0, 2.0, 3.0}},
+      {"metadata", {{"nested", {{"unsupported", true}}}}},
+  };
+  const auto metadata =
+      http.Post("/v1/collections/papers/records", invalid_metadata.dump(),
+                "application/json");
+  ASSERT_TRUE(metadata);
+  EXPECT_EQ(metadata->status, 422);
+  EXPECT_EQ(parse_body(metadata)["error"]["code"], "INVALID_METADATA");
+
+  const Json invalid_filter{
+      {"vector", {1.0, 2.0, 3.0}},
+      {"top_k", 1},
+      {"filter",
+       {
+           {"field", "year"},
+           {"operator", "gte"},
+           {"value", "2024"},
+       }},
+  };
+  const auto filter =
+      http.Post("/v1/collections/papers/search", invalid_filter.dump(),
+                "application/json");
+  ASSERT_TRUE(filter);
+  EXPECT_EQ(filter->status, 422);
+  EXPECT_EQ(parse_body(filter)["error"]["code"], "INVALID_FILTER");
 
   const auto missing_route = http.Get("/v1/does-not-exist");
   ASSERT_TRUE(missing_route);

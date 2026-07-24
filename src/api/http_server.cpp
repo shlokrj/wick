@@ -1,5 +1,7 @@
 #include "rune/api/http_server.hpp"
 
+#include "metadata_json.hpp"
+
 #include <httplib.h>
 #include <nlohmann/json.hpp>
 
@@ -20,6 +22,7 @@
 
 #include "rune/collection.hpp"
 #include "rune/error.hpp"
+#include "rune/metadata.hpp"
 #include "rune/record.hpp"
 #include "rune/result.hpp"
 #include "rune/service/rune_service.hpp"
@@ -297,6 +300,7 @@ Json record_json(const Record& record) {
       {"id", record.external_id},
       {"internal_id", record.internal_id.value},
       {"vector", record.vector},
+      {"metadata", metadata_json(record.metadata)},
       {"created_at_unix_ms", created_at},
   };
 }
@@ -357,7 +361,8 @@ void insert_record(RuneService& service, std::string_view collection,
   if (!body) {
     return;
   }
-  constexpr std::array<std::string_view, 2> kAllowedFields{"id", "vector"};
+  constexpr std::array<std::string_view, 3> kAllowedFields{
+      "id", "vector", "metadata"};
   const auto fields_status = reject_unknown_fields(*body, kAllowedFields);
   if (!fields_status) {
     respond_error(response, fields_status.error());
@@ -373,9 +378,19 @@ void insert_record(RuneService& service, std::string_view collection,
     respond_error(response, vector.error());
     return;
   }
+  Metadata metadata;
+  if (const auto iterator = body->find("metadata"); iterator != body->end()) {
+    auto parsed_metadata = parse_metadata_json(*iterator);
+    if (!parsed_metadata) {
+      respond_error(response, parsed_metadata.error());
+      return;
+    }
+    metadata = std::move(parsed_metadata).value();
+  }
 
-  const auto inserted =
-      service.insert(collection, std::move(id).value(), std::move(vector).value());
+  const auto inserted = service.insert(
+      collection, std::move(id).value(), std::move(vector).value(),
+      std::move(metadata));
   if (!inserted) {
     respond_error(response, inserted.error());
     return;
@@ -410,8 +425,8 @@ void search(RuneService& service, std::string_view collection,
   if (!body) {
     return;
   }
-  constexpr std::array<std::string_view, 4> kAllowedFields{
-      "vector", "top_k", "include_vector", "include_metadata"};
+  constexpr std::array<std::string_view, 5> kAllowedFields{
+      "vector", "top_k", "filter", "include_vector", "include_metadata"};
   const auto fields_status = reject_unknown_fields(*body, kAllowedFields);
   if (!fields_status) {
     respond_error(response, fields_status.error());
@@ -442,14 +457,20 @@ void search(RuneService& service, std::string_view collection,
     respond_error(response, include_metadata.error());
     return;
   }
-  if (include_metadata.value()) {
-    respond_error(response, httplib::StatusCode::UnprocessableContent_422, "INVALID_ARGUMENT",
-                  "metadata is not available until Phase 4");
-    return;
+  std::optional<FilterExpression> filter;
+  if (const auto iterator = body->find("filter"); iterator != body->end()) {
+    auto parsed_filter = parse_filter_json(*iterator);
+    if (!parsed_filter) {
+      respond_error(response, parsed_filter.error());
+      return;
+    }
+    filter = std::move(parsed_filter).value();
   }
 
   const auto started = std::chrono::steady_clock::now();
-  const auto searched = service.search(collection, std::move(vector).value(), top_k.value());
+  const auto searched =
+      service.search(collection, std::move(vector).value(), top_k.value(),
+                     filter ? &*filter : nullptr);
   if (!searched) {
     respond_error(response, searched.error());
     return;
@@ -462,14 +483,19 @@ void search(RuneService& service, std::string_view collection,
         {"internal_id", result.internal_id.value},
         {"distance", result.distance},
     };
-    if (include_vector.value()) {
+    if (include_vector.value() || include_metadata.value()) {
       const auto record = service.get_record(collection, result.external_id);
       if (!record) {
         respond_error(response, {ErrorCode::kInternalError,
                                  "search result could not be resolved to an active record"});
         return;
       }
-      item["vector"] = record.value().vector;
+      if (include_vector.value()) {
+        item["vector"] = record.value().vector;
+      }
+      if (include_metadata.value()) {
+        item["metadata"] = metadata_json(record.value().metadata);
+      }
     }
     results.push_back(std::move(item));
   }
