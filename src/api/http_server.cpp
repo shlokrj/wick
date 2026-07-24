@@ -358,6 +358,7 @@ Json collection_json(const CollectionInfo& collection) {
       {"index", index_json(collection.config.index)},
       {"active_records", collection.active_records},
       {"allocated_records", collection.allocated_records},
+      {"index_recovery", to_string(collection.index_recovery)},
   };
 }
 

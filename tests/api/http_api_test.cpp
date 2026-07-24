@@ -112,6 +112,7 @@ TEST_F(HttpApiTest, SupportsCollectionLifecycleAndConflictErrors) {
   EXPECT_EQ(created_body["collection"]["dimensions"], 3);
   EXPECT_EQ(created_body["collection"]["distance_metric"], "cosine");
   EXPECT_EQ(created_body["collection"]["index"]["type"], "exact");
+  EXPECT_EQ(created_body["collection"]["index_recovery"], "not_applicable");
 
   const auto duplicate = create_collection(http);
   ASSERT_TRUE(duplicate);
