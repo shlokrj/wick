@@ -54,7 +54,12 @@ if(BUILD_TESTING)
   )
   FetchContent_MakeAvailable(googletest)
 
-  add_executable(rune_tests tests/version_test.cpp)
+  add_executable(
+    rune_tests
+    tests/distance_test.cpp
+    tests/validation_test.cpp
+    tests/version_test.cpp
+  )
   target_link_libraries(rune_tests PRIVATE rune::core GTest::gtest_main)
 
   include(GoogleTest)
