@@ -1,0 +1,46 @@
+#pragma once
+
+#include <string>
+#include <string_view>
+
+namespace rune {
+
+enum class ErrorCode {
+  kInvalidArgument,
+  kDimensionMismatch,
+  kNonFiniteVector,
+  kZeroNormVector,
+  kDuplicateId,
+  kRecordNotFound,
+  kInvalidTopK,
+};
+
+[[nodiscard]] constexpr std::string_view to_string(ErrorCode code) noexcept {
+  switch (code) {
+    case ErrorCode::kInvalidArgument:
+      return "INVALID_ARGUMENT";
+    case ErrorCode::kDimensionMismatch:
+      return "DIMENSION_MISMATCH";
+    case ErrorCode::kNonFiniteVector:
+      return "NON_FINITE_VECTOR";
+    case ErrorCode::kZeroNormVector:
+      return "ZERO_NORM_VECTOR";
+    case ErrorCode::kDuplicateId:
+      return "DUPLICATE_ID";
+    case ErrorCode::kRecordNotFound:
+      return "RECORD_NOT_FOUND";
+    case ErrorCode::kInvalidTopK:
+      return "INVALID_TOP_K";
+  }
+
+  return "UNKNOWN";
+}
+
+struct Error {
+  ErrorCode code;
+  std::string message;
+
+  friend bool operator==(const Error&, const Error&) = default;
+};
+
+}  // namespace rune

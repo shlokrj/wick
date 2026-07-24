@@ -11,7 +11,7 @@ function(rune_enable_sanitizers target)
   if(target_type STREQUAL "INTERFACE_LIBRARY")
     set(sanitizer_scope INTERFACE)
   else()
-    set(sanitizer_scope PRIVATE)
+    set(sanitizer_scope PUBLIC)
   endif()
 
   target_compile_options(

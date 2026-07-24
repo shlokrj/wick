@@ -18,12 +18,17 @@ list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 include(CompilerWarnings)
 include(Sanitizers)
 
-add_library(rune_core INTERFACE)
+add_library(
+  rune_core
+  STATIC
+    src/vector/distance.cpp
+    src/vector/validation.cpp
+)
 add_library(rune::core ALIAS rune_core)
 
 target_include_directories(
   rune_core
-  INTERFACE
+  PUBLIC
     "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
 )
 
