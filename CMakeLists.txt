@@ -52,6 +52,7 @@ if(BUILD_TESTING)
     rune_tests
     tests/collection_test.cpp
     tests/distance_test.cpp
+    tests/service_test.cpp
     tests/validation_test.cpp
     tests/version_test.cpp
   )

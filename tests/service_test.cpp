@@ -1,0 +1,181 @@
+#include <gtest/gtest.h>
+
+#include <array>
+#include <atomic>
+#include <cstddef>
+#include <string>
+#include <thread>
+#include <utility>
+#include <vector>
+
+#include "rune/collection.hpp"
+#include "rune/error.hpp"
+#include "rune/service/rune_service.hpp"
+#include "rune/vector/distance.hpp"
+
+namespace {
+
+using rune::CollectionConfig;
+using rune::ErrorCode;
+using rune::RuneService;
+using rune::vector::DistanceMetric;
+
+TEST(RuneServiceTest, CreatesListsAndInspectsCollectionsInNameOrder) {
+  RuneService service;
+
+  const auto second = service.create_collection(
+      CollectionConfig{.name = "zeta", .dimensions = 4,
+                       .metric = DistanceMetric::kEuclidean});
+  const auto first = service.create_collection(
+      CollectionConfig{.name = "alpha", .dimensions = 3,
+                       .metric = DistanceMetric::kCosine});
+  const auto inspected = service.get_collection("alpha");
+  const auto listed = service.list_collections();
+
+  ASSERT_TRUE(second);
+  ASSERT_TRUE(first);
+  ASSERT_TRUE(inspected);
+  ASSERT_EQ(listed.size(), 2U);
+  EXPECT_EQ(listed[0].config.name, "alpha");
+  EXPECT_EQ(listed[1].config.name, "zeta");
+  EXPECT_EQ(inspected.value().config.dimensions, 3U);
+  EXPECT_EQ(inspected.value().config.metric, DistanceMetric::kCosine);
+  EXPECT_EQ(inspected.value().active_records, 0U);
+}
+
+TEST(RuneServiceTest, RejectsDuplicateCollectionWithoutReplacingIt) {
+  RuneService service;
+  ASSERT_TRUE(service.create_collection(
+      {.name = "papers", .dimensions = 3, .metric = DistanceMetric::kCosine}));
+
+  const auto duplicate = service.create_collection(
+      {.name = "papers", .dimensions = 9, .metric = DistanceMetric::kDotProduct});
+  const auto inspected = service.get_collection("papers");
+
+  ASSERT_FALSE(duplicate);
+  ASSERT_TRUE(inspected);
+  EXPECT_EQ(duplicate.error().code, ErrorCode::kCollectionAlreadyExists);
+  EXPECT_EQ(inspected.value().config.dimensions, 3U);
+  EXPECT_EQ(inspected.value().config.metric, DistanceMetric::kCosine);
+}
+
+TEST(RuneServiceTest, PropagatesCollectionConfigurationValidation) {
+  RuneService service;
+
+  const auto invalid = service.create_collection(
+      {.name = "../papers", .dimensions = 3, .metric = DistanceMetric::kCosine});
+
+  ASSERT_FALSE(invalid);
+  EXPECT_EQ(invalid.error().code, ErrorCode::kInvalidArgument);
+  EXPECT_TRUE(service.list_collections().empty());
+}
+
+TEST(RuneServiceTest, ReportsMissingCollectionsAcrossOperations) {
+  RuneService service;
+  constexpr std::array<float, 2> kVector{1.0F, 2.0F};
+
+  const auto inspected = service.get_collection("missing");
+  const auto inserted = service.insert("missing", "record", kVector);
+  const auto retrieved = service.get_record("missing", "record");
+  const auto searched = service.search("missing", kVector, 1);
+  const auto record_deleted = service.delete_record("missing", "record");
+  const auto collection_deleted = service.delete_collection("missing");
+
+  ASSERT_FALSE(inspected);
+  ASSERT_FALSE(inserted);
+  ASSERT_FALSE(retrieved);
+  ASSERT_FALSE(searched);
+  ASSERT_FALSE(record_deleted);
+  ASSERT_FALSE(collection_deleted);
+  EXPECT_EQ(inspected.error().code, ErrorCode::kCollectionNotFound);
+  EXPECT_EQ(inserted.error().code, ErrorCode::kCollectionNotFound);
+  EXPECT_EQ(retrieved.error().code, ErrorCode::kCollectionNotFound);
+  EXPECT_EQ(searched.error().code, ErrorCode::kCollectionNotFound);
+  EXPECT_EQ(record_deleted.error().code, ErrorCode::kCollectionNotFound);
+  EXPECT_EQ(collection_deleted.error().code, ErrorCode::kCollectionNotFound);
+}
+
+TEST(RuneServiceTest, CoordinatesRecordLifecycleAndCollectionStatistics) {
+  RuneService service;
+  ASSERT_TRUE(service.create_collection(
+      {.name = "papers", .dimensions = 2, .metric = DistanceMetric::kEuclidean}));
+  constexpr std::array<float, 2> kFirst{0.0F, 0.0F};
+  constexpr std::array<float, 2> kSecond{2.0F, 2.0F};
+  constexpr std::array<float, 2> kQuery{0.1F, 0.1F};
+
+  const auto first = service.insert("papers", "first", kFirst);
+  const auto second = service.insert("papers", "second", kSecond);
+  const auto retrieved = service.get_record("papers", "first");
+  const auto searched = service.search("papers", kQuery, 2);
+
+  ASSERT_TRUE(first);
+  ASSERT_TRUE(second);
+  ASSERT_TRUE(retrieved);
+  ASSERT_TRUE(searched);
+  EXPECT_EQ(retrieved.value().external_id, "first");
+  ASSERT_EQ(searched.value().size(), 2U);
+  EXPECT_EQ(searched.value()[0].external_id, "first");
+
+  ASSERT_TRUE(service.delete_record("papers", "first"));
+  const auto inspected = service.get_collection("papers");
+  ASSERT_TRUE(inspected);
+  EXPECT_EQ(inspected.value().active_records, 1U);
+  EXPECT_EQ(inspected.value().allocated_records, 2U);
+}
+
+TEST(RuneServiceTest, AggregatesStatusAndDeletesCollections) {
+  RuneService service;
+  ASSERT_TRUE(service.create_collection(
+      {.name = "first", .dimensions = 1, .metric = DistanceMetric::kEuclidean}));
+  ASSERT_TRUE(service.create_collection(
+      {.name = "second", .dimensions = 1, .metric = DistanceMetric::kDotProduct}));
+  constexpr std::array<float, 1> kVector{1.0F};
+  ASSERT_TRUE(service.insert("first", "a", kVector));
+  ASSERT_TRUE(service.insert("second", "b", kVector));
+  ASSERT_TRUE(service.insert("second", "c", kVector));
+  ASSERT_TRUE(service.delete_record("second", "b"));
+
+  const auto before = service.status();
+  ASSERT_TRUE(service.delete_collection("first"));
+  const auto after = service.status();
+
+  EXPECT_EQ(before.collections, 2U);
+  EXPECT_EQ(before.active_records, 2U);
+  EXPECT_EQ(before.allocated_records, 3U);
+  EXPECT_EQ(after.collections, 1U);
+  EXPECT_EQ(after.active_records, 1U);
+  EXPECT_EQ(after.allocated_records, 2U);
+}
+
+TEST(RuneServiceTest, SerializesConcurrentMutationsUntilFineGrainedLockingExists) {
+  constexpr std::size_t kThreadCount = 4;
+  constexpr std::size_t kRecordsPerThread = 250;
+  RuneService service;
+  ASSERT_TRUE(service.create_collection(
+      {.name = "records", .dimensions = 2, .metric = DistanceMetric::kEuclidean}));
+  std::atomic<std::size_t> failures{0};
+  std::vector<std::jthread> threads;
+  threads.reserve(kThreadCount);
+
+  for (std::size_t thread_index = 0; thread_index < kThreadCount; ++thread_index) {
+    threads.emplace_back([&service, &failures, thread_index] {
+      for (std::size_t record_index = 0; record_index < kRecordsPerThread; ++record_index) {
+        const std::array<float, 2> vector{static_cast<float>(thread_index),
+                                          static_cast<float>(record_index)};
+        const std::string id = "record-" + std::to_string(thread_index) + "-" +
+                               std::to_string(record_index);
+        if (!service.insert("records", id, vector)) {
+          failures.fetch_add(1, std::memory_order_relaxed);
+        }
+      }
+    });
+  }
+  threads.clear();
+
+  const auto inspected = service.get_collection("records");
+  ASSERT_TRUE(inspected);
+  EXPECT_EQ(failures.load(std::memory_order_relaxed), 0U);
+  EXPECT_EQ(inspected.value().active_records, kThreadCount * kRecordsPerThread);
+}
+
+}  // namespace
