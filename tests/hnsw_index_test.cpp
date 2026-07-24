@@ -1,0 +1,281 @@
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <random>
+#include <set>
+#include <span>
+#include <string>
+#include <unordered_set>
+#include <utility>
+#include <vector>
+
+#include "rune/collection.hpp"
+#include "rune/error.hpp"
+#include "rune/index/hnsw_index.hpp"
+#include "rune/index/index_config.hpp"
+#include "rune/index/vector_index.hpp"
+#include "rune/metadata.hpp"
+#include "rune/record.hpp"
+#include "rune/types.hpp"
+#include "rune/vector/distance.hpp"
+
+namespace {
+
+using rune::Collection;
+using rune::CollectionConfig;
+using rune::InternalId;
+using rune::Record;
+using rune::index::HnswConfig;
+using rune::index::HnswIndex;
+using rune::index::IndexConfig;
+using rune::index::IndexType;
+using rune::vector::DistanceMetric;
+
+Record make_record(std::uint64_t id, std::vector<float> vector,
+                   rune::Metadata metadata = {}) {
+  return {
+      .internal_id = InternalId{id},
+      .external_id = "record-" + std::to_string(id),
+      .vector = std::move(vector),
+      .metadata = std::move(metadata),
+      .created_at = {},
+  };
+}
+
+IndexConfig hnsw_config(std::size_t m = 8, std::size_t ef_construction = 64,
+                        std::size_t ef_search = 32,
+                        std::uint64_t seed = 42) {
+  return {
+      .type = IndexType::kHnsw,
+      .hnsw =
+          {
+              .m = m,
+              .ef_construction = ef_construction,
+              .ef_search = ef_search,
+              .seed = seed,
+          },
+  };
+}
+
+TEST(HnswIndexTest, FixedSeedReproducesLevelsAndGraph) {
+  const HnswConfig config{
+      .m = 4,
+      .ef_construction = 32,
+      .ef_search = 16,
+      .seed = 1'234,
+  };
+  HnswIndex first(config, DistanceMetric::kEuclidean);
+  HnswIndex second(config, DistanceMetric::kEuclidean);
+  std::vector<Record> records;
+
+  for (std::uint64_t id = 0; id < 128; ++id) {
+    records.push_back(make_record(
+        id, {static_cast<float>(id % 17U), static_cast<float>(id / 17U)}));
+    ASSERT_TRUE(first.insert(InternalId{id}, records));
+    ASSERT_TRUE(second.insert(InternalId{id}, records));
+  }
+
+  EXPECT_EQ(first.entry_point(), second.entry_point());
+  EXPECT_EQ(first.max_level(), second.max_level());
+  for (std::uint64_t id = 0; id < records.size(); ++id) {
+    const InternalId internal_id{id};
+    ASSERT_EQ(first.node_level(internal_id), second.node_level(internal_id));
+    ASSERT_TRUE(first.node_level(internal_id).has_value());
+    for (std::size_t level = 0;
+         level <= *first.node_level(internal_id); ++level) {
+      const auto left = first.neighbors(internal_id, level);
+      const auto right = second.neighbors(internal_id, level);
+      EXPECT_EQ(std::vector<InternalId>(left.begin(), left.end()),
+                std::vector<InternalId>(right.begin(), right.end()));
+
+      const std::size_t degree_limit = level == 0 ? config.m * 2U : config.m;
+      EXPECT_LE(left.size(), degree_limit);
+      std::set<InternalId> unique(left.begin(), left.end());
+      EXPECT_EQ(unique.size(), left.size());
+      EXPECT_FALSE(unique.contains(internal_id));
+    }
+  }
+}
+
+TEST(HnswIndexTest, HandlesSmallCollectionsDuplicateVectorsAndLargeTopK) {
+  auto created = Collection::create({
+      .name = "small",
+      .dimensions = 2,
+      .metric = DistanceMetric::kEuclidean,
+      .index = hnsw_config(),
+  });
+  ASSERT_TRUE(created);
+  Collection collection = std::move(created).value();
+
+  const std::array<float, 2> duplicate{1.0F, 1.0F};
+  ASSERT_TRUE(collection.insert("first", duplicate));
+  ASSERT_TRUE(collection.insert("second", duplicate));
+  ASSERT_TRUE(collection.insert("far", std::array<float, 2>{9.0F, 9.0F}));
+
+  const auto searched = collection.search(duplicate, 10);
+  ASSERT_TRUE(searched);
+  ASSERT_EQ(searched.value().size(), 3U);
+  EXPECT_EQ(searched.value()[0].external_id, "first");
+  EXPECT_EQ(searched.value()[1].external_id, "second");
+  EXPECT_DOUBLE_EQ(searched.value()[0].distance, 0.0);
+  EXPECT_DOUBLE_EQ(searched.value()[1].distance, 0.0);
+}
+
+TEST(HnswIndexTest, TombstonesRemainTraversableAndAreNotReturned) {
+  auto created = Collection::create({
+      .name = "deletions",
+      .dimensions = 2,
+      .metric = DistanceMetric::kEuclidean,
+      .index = hnsw_config(4, 32, 2, 91),
+  });
+  ASSERT_TRUE(created);
+  Collection collection = std::move(created).value();
+
+  for (std::size_t index = 0; index < 40; ++index) {
+    const std::array<float, 2> vector{
+        static_cast<float>(index), static_cast<float>(index % 3U)};
+    ASSERT_TRUE(collection.insert("item-" + std::to_string(index), vector));
+  }
+  ASSERT_TRUE(collection.remove("item-20"));
+
+  const std::array<float, 2> query{20.0F, 2.0F};
+  const auto searched =
+      collection.search(query, 5, nullptr, {.ef_search = 2});
+  ASSERT_TRUE(searched);
+  ASSERT_EQ(searched.value().size(), 5U);
+  EXPECT_TRUE(std::ranges::none_of(searched.value(), [](const auto& result) {
+    return result.external_id == "item-20";
+  }));
+}
+
+TEST(HnswIndexTest, AdaptivelyOversamplesForMetadataFilters) {
+  auto created = Collection::create({
+      .name = "filtered",
+      .dimensions = 2,
+      .metric = DistanceMetric::kEuclidean,
+      .index = hnsw_config(4, 32, 1, 77),
+  });
+  ASSERT_TRUE(created);
+  Collection collection = std::move(created).value();
+
+  for (std::size_t index = 0; index < 64; ++index) {
+    const std::array<float, 2> vector{
+        static_cast<float>(index), static_cast<float>(index % 5U)};
+    rune::Metadata metadata{
+        {"group", index >= 60U ? std::string("rare") : std::string("common")}};
+    ASSERT_TRUE(collection.insert("item-" + std::to_string(index), vector,
+                                  std::move(metadata)));
+  }
+
+  const auto filter = rune::FilterExpression::comparison({
+      .field = "group",
+      .operation = rune::FilterOperator::kEqual,
+      .value = std::string("rare"),
+  });
+  const std::array<float, 2> query{0.0F, 0.0F};
+  const auto searched =
+      collection.search(query, 4, &filter, {.ef_search = 1});
+  ASSERT_TRUE(searched);
+  ASSERT_EQ(searched.value().size(), 4U);
+  for (const auto& result : searched.value()) {
+    EXPECT_GE(std::stoul(result.external_id.substr(5)), 60U);
+  }
+}
+
+TEST(HnswIndexTest, ValidatesConfigurationAndSearchBreadth) {
+  auto invalid_m = Collection::create({
+      .name = "bad-m",
+      .dimensions = 2,
+      .metric = DistanceMetric::kEuclidean,
+      .index = hnsw_config(1, 32, 16),
+  });
+  ASSERT_FALSE(invalid_m);
+  EXPECT_EQ(invalid_m.error().code, rune::ErrorCode::kInvalidArgument);
+
+  auto invalid_construction = Collection::create({
+      .name = "bad-ef",
+      .dimensions = 2,
+      .metric = DistanceMetric::kEuclidean,
+      .index = hnsw_config(16, 8, 16),
+  });
+  ASSERT_FALSE(invalid_construction);
+  EXPECT_EQ(invalid_construction.error().code,
+            rune::ErrorCode::kInvalidArgument);
+
+  auto exact = Collection::create({
+      .name = "exact",
+      .dimensions = 2,
+      .metric = DistanceMetric::kEuclidean,
+  });
+  ASSERT_TRUE(exact);
+  ASSERT_TRUE(exact.value().insert(
+      "one", std::array<float, 2>{1.0F, 1.0F}));
+  const auto exact_with_ef = exact.value().search(
+      std::array<float, 2>{1.0F, 1.0F}, 1, nullptr, {.ef_search = 8});
+  ASSERT_FALSE(exact_with_ef);
+  EXPECT_EQ(exact_with_ef.error().code, rune::ErrorCode::kInvalidArgument);
+}
+
+TEST(HnswIndexTest, RecallAtTenExceedsDeterministicTarget) {
+  constexpr std::size_t kDimensions = 16;
+  constexpr std::size_t kRecords = 1'000;
+  constexpr std::size_t kQueries = 40;
+  constexpr std::size_t kTopK = 10;
+
+  auto exact_created = Collection::create({
+      .name = "exact-recall",
+      .dimensions = kDimensions,
+      .metric = DistanceMetric::kEuclidean,
+  });
+  auto hnsw_created = Collection::create({
+      .name = "hnsw-recall",
+      .dimensions = kDimensions,
+      .metric = DistanceMetric::kEuclidean,
+      .index = hnsw_config(16, 128, 80, 2026),
+  });
+  ASSERT_TRUE(exact_created);
+  ASSERT_TRUE(hnsw_created);
+  Collection exact = std::move(exact_created).value();
+  Collection hnsw = std::move(hnsw_created).value();
+
+  std::mt19937 generator(44);
+  std::normal_distribution<float> distribution(0.0F, 1.0F);
+  for (std::size_t record = 0; record < kRecords; ++record) {
+    std::vector<float> vector(kDimensions);
+    std::ranges::generate(vector, [&] { return distribution(generator); });
+    const std::string id = "point-" + std::to_string(record);
+    ASSERT_TRUE(exact.insert(id, vector));
+    ASSERT_TRUE(hnsw.insert(id, vector));
+  }
+
+  std::size_t matches = 0;
+  for (std::size_t query_index = 0; query_index < kQueries; ++query_index) {
+    std::vector<float> query(kDimensions);
+    std::ranges::generate(query, [&] { return distribution(generator); });
+    const auto ground_truth = exact.search(query, kTopK);
+    const auto approximate =
+        hnsw.search(query, kTopK, nullptr, {.ef_search = 80});
+    ASSERT_TRUE(ground_truth);
+    ASSERT_TRUE(approximate);
+    ASSERT_EQ(ground_truth.value().size(), kTopK);
+    ASSERT_EQ(approximate.value().size(), kTopK);
+
+    std::unordered_set<std::string> exact_ids;
+    for (const auto& result : ground_truth.value()) {
+      exact_ids.insert(result.external_id);
+    }
+    for (const auto& result : approximate.value()) {
+      matches += exact_ids.contains(result.external_id) ? 1U : 0U;
+    }
+  }
+
+  const double recall =
+      static_cast<double>(matches) /
+      static_cast<double>(kQueries * kTopK);
+  EXPECT_GE(recall, 0.90);
+}
+
+}  // namespace

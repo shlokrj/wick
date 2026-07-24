@@ -81,6 +81,7 @@ if(BUILD_TESTING)
     tests/collection_test.cpp
     tests/checksum_test.cpp
     tests/distance_test.cpp
+    tests/hnsw_index_test.cpp
     tests/metadata_test.cpp
     tests/service_test.cpp
     tests/storage/serializer_test.cpp
