@@ -13,6 +13,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 option(RUNE_WARNINGS_AS_ERRORS "Treat Rune compiler warnings as errors" OFF)
 option(RUNE_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
+option(RUNE_BUILD_BENCHMARKS "Build Rune's reproducible benchmark programs" OFF)
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 include(CompilerWarnings)
@@ -70,6 +71,13 @@ rune_enable_sanitizers(rune_http)
 add_executable(rune src/main.cpp)
 target_link_libraries(rune PRIVATE rune::http)
 rune_set_project_warnings(rune)
+
+if(RUNE_BUILD_BENCHMARKS)
+  add_executable(rune_hnsw_benchmark benchmarks/hnsw_benchmark.cpp)
+  target_link_libraries(rune_hnsw_benchmark PRIVATE rune::core)
+  rune_set_project_warnings(rune_hnsw_benchmark)
+  rune_enable_sanitizers(rune_hnsw_benchmark)
+endif()
 
 include(CTest)
 
