@@ -36,6 +36,7 @@ add_library(
     src/storage/storage_engine.cpp
     src/vector/distance.cpp
     src/vector/validation.cpp
+    src/wal/log_record.cpp
 )
 add_library(rune::core ALIAS rune_core)
 
@@ -97,6 +98,7 @@ if(BUILD_TESTING)
     tests/storage/storage_engine_test.cpp
     tests/validation_test.cpp
     tests/version_test.cpp
+    tests/wal/log_record_test.cpp
   )
   target_link_libraries(rune_tests PRIVATE rune::core GTest::gtest_main)
   rune_set_project_warnings(rune_tests)
