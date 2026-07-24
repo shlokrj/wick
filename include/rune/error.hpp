@@ -12,7 +12,10 @@ enum class ErrorCode {
   kZeroNormVector,
   kDuplicateId,
   kRecordNotFound,
+  kCollectionAlreadyExists,
+  kCollectionNotFound,
   kInvalidTopK,
+  kInternalError,
 };
 
 [[nodiscard]] constexpr std::string_view to_string(ErrorCode code) noexcept {
@@ -29,8 +32,14 @@ enum class ErrorCode {
       return "DUPLICATE_ID";
     case ErrorCode::kRecordNotFound:
       return "RECORD_NOT_FOUND";
+    case ErrorCode::kCollectionAlreadyExists:
+      return "COLLECTION_ALREADY_EXISTS";
+    case ErrorCode::kCollectionNotFound:
+      return "COLLECTION_NOT_FOUND";
     case ErrorCode::kInvalidTopK:
       return "INVALID_TOP_K";
+    case ErrorCode::kInternalError:
+      return "INTERNAL_ERROR";
   }
 
   return "UNKNOWN";

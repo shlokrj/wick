@@ -25,6 +25,7 @@ add_library(
   rune_core
   STATIC
     src/collection.cpp
+    src/service/rune_service.cpp
     src/vector/distance.cpp
     src/vector/validation.cpp
 )
