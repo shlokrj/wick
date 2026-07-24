@@ -57,6 +57,7 @@ rune_enable_sanitizers(rune_http)
 
 add_executable(rune src/main.cpp)
 target_link_libraries(rune PRIVATE rune::http)
+rune_set_project_warnings(rune)
 
 include(CTest)
 
@@ -72,7 +73,20 @@ if(BUILD_TESTING)
     tests/version_test.cpp
   )
   target_link_libraries(rune_tests PRIVATE rune::core GTest::gtest_main)
+  rune_set_project_warnings(rune_tests)
+
+  add_executable(rune_api_tests tests/api/http_api_test.cpp)
+  target_link_libraries(
+    rune_api_tests
+    PRIVATE
+      rune::http
+      GTest::gtest_main
+      httplib::httplib
+      nlohmann_json::nlohmann_json
+  )
+  rune_set_project_warnings(rune_api_tests)
 
   include(GoogleTest)
   gtest_discover_tests(rune_tests)
+  gtest_discover_tests(rune_api_tests TEST_PREFIX "api.")
 endif()
