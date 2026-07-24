@@ -56,7 +56,7 @@ rune_set_project_warnings(rune_http)
 rune_enable_sanitizers(rune_http)
 
 add_executable(rune src/main.cpp)
-target_link_libraries(rune PRIVATE rune::core)
+target_link_libraries(rune PRIVATE rune::http)
 
 include(CTest)
 
