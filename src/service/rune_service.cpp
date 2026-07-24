@@ -84,7 +84,7 @@ Status RuneService::replay_storage() {
       if (mutation.type == storage::MutationType::kInsert) {
         auto inserted =
             collection->insert(std::move(mutation.external_id), mutation.vector,
-                               {}, mutation.created_at);
+                               std::move(mutation.metadata), mutation.created_at);
         if (!inserted) {
           return Status::failure(
               replay_corruption(loaded.config.name, inserted.error()));
@@ -186,7 +186,8 @@ Result<InternalId> RuneService::insert(std::string_view collection, ExternalId e
               std::chrono::system_clock::now().time_since_epoch()))};
   if (storage_) {
     const auto storage_status =
-        storage_->append_insert(collection, external_id, vector, created_at);
+        storage_->append_insert(collection, external_id, vector, metadata,
+                                created_at);
     if (!storage_status) {
       return Result<InternalId>::failure(storage_status.error());
     }

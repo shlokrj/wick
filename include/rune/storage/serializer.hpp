@@ -8,12 +8,15 @@
 #include <vector>
 
 #include "rune/collection.hpp"
+#include "rune/metadata.hpp"
 #include "rune/result.hpp"
 #include "rune/types.hpp"
 
 namespace rune::storage {
 
-inline constexpr std::uint16_t kRecordsFormatVersion = 1;
+inline constexpr std::uint16_t kRecordsFileFormatVersion = 1;
+inline constexpr std::uint16_t kLegacyMutationFrameFormatVersion = 1;
+inline constexpr std::uint16_t kMutationFrameFormatVersion = 2;
 inline constexpr std::size_t kRecordsFileHeaderBytes = 16;
 inline constexpr std::size_t kMutationFrameHeaderBytes = 24;
 inline constexpr std::size_t kMaxMutationPayloadBytes = 1U << 20U;
@@ -29,9 +32,11 @@ struct Mutation {
   std::vector<float> vector;
   std::uint64_t sequence;
   std::chrono::system_clock::time_point created_at{};
+  Metadata metadata;
 };
 
 struct MutationFrameHeader {
+  std::uint16_t format_version;
   MutationType type;
   std::uint32_t payload_bytes;
   std::uint32_t payload_checksum;

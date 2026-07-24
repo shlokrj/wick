@@ -655,6 +655,7 @@ Status StorageEngine::delete_collection(std::string_view name) {
 Status StorageEngine::append_insert(std::string_view collection,
                                     const ExternalId& external_id,
                                     std::span<const float> vector,
+                                    const Metadata& metadata,
                                     std::chrono::system_clock::time_point created_at) {
   Mutation mutation{
       .type = MutationType::kInsert,
@@ -662,6 +663,7 @@ Status StorageEngine::append_insert(std::string_view collection,
       .vector = std::vector<float>(vector.begin(), vector.end()),
       .sequence = 0,
       .created_at = created_at,
+      .metadata = metadata,
   };
   return append_mutation(collection, std::move(mutation));
 }
@@ -674,6 +676,7 @@ Status StorageEngine::append_delete(std::string_view collection,
       .vector = {},
       .sequence = 0,
       .created_at = {},
+      .metadata = {},
   };
   return append_mutation(collection, std::move(mutation));
 }

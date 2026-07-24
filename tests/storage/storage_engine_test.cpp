@@ -13,6 +13,7 @@
 
 #include "rune/collection.hpp"
 #include "rune/error.hpp"
+#include "rune/metadata.hpp"
 #include "rune/storage/storage_engine.hpp"
 #include "rune/vector/distance.hpp"
 
@@ -59,7 +60,11 @@ TEST_F(StorageEngineTest, PersistsAndReloadsCollectionMutations) {
   EXPECT_TRUE(opened.value()->previous_shutdown_was_clean());
   ASSERT_TRUE(opened.value()->create_collection(config()));
   ASSERT_TRUE(opened.value()->append_insert("documents", "first",
-                                            std::vector<float>{1.0F, 0.0F, 0.0F}));
+                                            std::vector<float>{1.0F, 0.0F, 0.0F},
+                                            rune::Metadata{
+                                                {"field", std::string("biology")},
+                                                {"year", std::int64_t{2026}},
+                                            }));
   ASSERT_TRUE(opened.value()->append_insert("documents", "second",
                                             std::vector<float>{0.0F, 1.0F, 0.0F}));
   ASSERT_TRUE(opened.value()->append_delete("documents", "second"));
@@ -76,6 +81,9 @@ TEST_F(StorageEngineTest, PersistsAndReloadsCollectionMutations) {
   ASSERT_EQ(loaded[0].mutations.size(), 3U);
   EXPECT_EQ(loaded[0].mutations[0].external_id, "first");
   EXPECT_EQ(loaded[0].mutations[0].sequence, 1U);
+  EXPECT_EQ(std::get<std::string>(
+                loaded[0].mutations[0].metadata.at("field")),
+            "biology");
   EXPECT_EQ(loaded[0].mutations[1].external_id, "second");
   EXPECT_EQ(loaded[0].mutations[1].sequence, 2U);
   EXPECT_EQ(loaded[0].mutations[2].type, rune::storage::MutationType::kDelete);

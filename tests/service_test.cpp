@@ -251,7 +251,13 @@ TEST(RuneServiceTest, RestoresPersistentCollectionsAndRecordLifecycle) {
         {.name = "papers", .dimensions = 2, .metric = DistanceMetric::kEuclidean}));
     constexpr std::array<float, 2> kFirst{1.0F, 2.0F};
     constexpr std::array<float, 2> kSecond{3.0F, 4.0F};
-    ASSERT_TRUE(opened.value()->insert("papers", "first", kFirst));
+    ASSERT_TRUE(opened.value()->insert(
+        "papers", "first", kFirst,
+        rune::Metadata{
+            {"field", std::string("biology")},
+            {"peer_reviewed", true},
+            {"year", std::int64_t{2026}},
+        }));
     ASSERT_TRUE(opened.value()->insert("papers", "second", kSecond));
     const auto first = opened.value()->get_record("papers", "first");
     ASSERT_TRUE(first);
@@ -271,11 +277,24 @@ TEST(RuneServiceTest, RestoresPersistentCollectionsAndRecordLifecycle) {
   ASSERT_TRUE(first);
   EXPECT_EQ(first.value().vector, (std::vector<float>{1.0F, 2.0F}));
   EXPECT_EQ(first.value().created_at, original_created_at);
+  EXPECT_EQ(std::get<std::string>(first.value().metadata.at("field")),
+            "biology");
   ASSERT_FALSE(second);
   EXPECT_EQ(second.error().code, ErrorCode::kRecordNotFound);
   ASSERT_TRUE(collection);
   EXPECT_EQ(collection.value().active_records, 1U);
   EXPECT_EQ(collection.value().allocated_records, 2U);
+  const auto filter = rune::FilterExpression::comparison({
+      .field = "year",
+      .operation = rune::FilterOperator::kGreaterThanOrEqual,
+      .value = std::int64_t{2025},
+  });
+  constexpr std::array<float, 2> kQuery{1.0F, 2.0F};
+  const auto searched =
+      reopened.value()->search("papers", kQuery, 2, &filter);
+  ASSERT_TRUE(searched);
+  ASSERT_EQ(searched.value().size(), 1U);
+  EXPECT_EQ(searched.value()[0].external_id, "first");
 
   constexpr std::array<float, 2> kReplacement{5.0F, 6.0F};
   const auto reused_id = reopened.value()->insert("papers", "second", kReplacement);

@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "rune/collection.hpp"
+#include "rune/metadata.hpp"
 #include "rune/result.hpp"
 #include "rune/storage/serializer.hpp"
 #include "rune/types.hpp"
@@ -42,6 +43,7 @@ class StorageEngine {
   [[nodiscard]] Status delete_collection(std::string_view name);
   [[nodiscard]] Status append_insert(std::string_view collection, const ExternalId& external_id,
                                      std::span<const float> vector,
+                                     const Metadata& metadata = {},
                                      std::chrono::system_clock::time_point created_at =
                                          std::chrono::system_clock::now());
   [[nodiscard]] Status append_delete(std::string_view collection,

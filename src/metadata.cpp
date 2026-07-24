@@ -31,6 +31,58 @@ bool has_control_character(std::string_view text) {
   });
 }
 
+bool is_valid_utf8(std::string_view text) {
+  const auto* bytes =
+      reinterpret_cast<const unsigned char*>(text.data());
+  std::size_t index = 0;
+  while (index < text.size()) {
+    const auto first = bytes[index];
+    if (first <= 0x7FU) {
+      ++index;
+      continue;
+    }
+
+    std::size_t continuation_count = 0;
+    unsigned char second_minimum = 0x80U;
+    unsigned char second_maximum = 0xBFU;
+    if (first >= 0xC2U && first <= 0xDFU) {
+      continuation_count = 1;
+    } else if (first >= 0xE0U && first <= 0xEFU) {
+      continuation_count = 2;
+      if (first == 0xE0U) {
+        second_minimum = 0xA0U;
+      } else if (first == 0xEDU) {
+        second_maximum = 0x9FU;
+      }
+    } else if (first >= 0xF0U && first <= 0xF4U) {
+      continuation_count = 3;
+      if (first == 0xF0U) {
+        second_minimum = 0x90U;
+      } else if (first == 0xF4U) {
+        second_maximum = 0x8FU;
+      }
+    } else {
+      return false;
+    }
+
+    if (index + continuation_count >= text.size()) {
+      return false;
+    }
+    const auto second = bytes[index + 1U];
+    if (second < second_minimum || second > second_maximum) {
+      return false;
+    }
+    for (std::size_t offset = 2; offset <= continuation_count; ++offset) {
+      const auto continuation = bytes[index + offset];
+      if (continuation < 0x80U || continuation > 0xBFU) {
+        return false;
+      }
+    }
+    index += continuation_count + 1U;
+  }
+  return true;
+}
+
 Status validate_key(std::string_view key, ErrorCode code) {
   if (key.empty() || key.size() > kMaxMetadataKeyBytes) {
     return Status::failure(
@@ -40,6 +92,10 @@ Status validate_key(std::string_view key, ErrorCode code) {
   if (has_control_character(key)) {
     return Status::failure(
         {code, "metadata field names must not contain control characters"});
+  }
+  if (!is_valid_utf8(key)) {
+    return Status::failure(
+        {code, "metadata field names must be valid UTF-8"});
   }
   return Status::success();
 }
@@ -52,11 +108,18 @@ Status validate_scalar(const MetadataScalar& scalar, std::string_view field) {
                          "' must contain only finite numbers"));
   }
   if (const auto* text = std::get_if<std::string>(&scalar);
-      text != nullptr && text->size() > kMaxMetadataStringBytes) {
-    return Status::failure(
-        invalid_metadata("metadata string in field '" + std::string(field) +
-                         "' exceeds " +
-                         std::to_string(kMaxMetadataStringBytes) + " bytes"));
+      text != nullptr) {
+    if (text->size() > kMaxMetadataStringBytes) {
+      return Status::failure(
+          invalid_metadata("metadata string in field '" + std::string(field) +
+                           "' exceeds " +
+                           std::to_string(kMaxMetadataStringBytes) + " bytes"));
+    }
+    if (!is_valid_utf8(*text)) {
+      return Status::failure(
+          invalid_metadata("metadata string in field '" + std::string(field) +
+                           "' must be valid UTF-8"));
+    }
   }
   return Status::success();
 }
