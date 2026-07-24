@@ -13,6 +13,17 @@ enum class DistanceMetric {
   kDotProduct,
 };
 
+[[nodiscard]] constexpr bool is_valid(DistanceMetric metric) noexcept {
+  switch (metric) {
+    case DistanceMetric::kCosine:
+    case DistanceMetric::kEuclidean:
+    case DistanceMetric::kDotProduct:
+      return true;
+  }
+
+  return false;
+}
+
 [[nodiscard]] constexpr std::string_view to_string(DistanceMetric metric) noexcept {
   switch (metric) {
     case DistanceMetric::kCosine:

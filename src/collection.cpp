@@ -47,6 +47,11 @@ Status validate_collection_config(const CollectionConfig& config) {
              std::to_string(kMaxVectorDimensions)});
   }
 
+  if (!vector::is_valid(config.metric)) {
+    return Status::failure(
+        {ErrorCode::kInvalidArgument, "collection distance metric is invalid"});
+  }
+
   return Status::success();
 }
 

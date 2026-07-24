@@ -34,16 +34,21 @@ TEST(CollectionTest, ValidatesCollectionConfiguration) {
   auto excessive_dimensions = Collection::create(
       CollectionConfig{.name = "papers", .dimensions = rune::kMaxVectorDimensions + 1,
                        .metric = DistanceMetric::kCosine});
+  auto invalid_metric = Collection::create(
+      CollectionConfig{.name = "papers", .dimensions = 384,
+                       .metric = static_cast<DistanceMetric>(99)});
 
   EXPECT_TRUE(valid);
   ASSERT_FALSE(uppercase);
   ASSERT_FALSE(path);
   ASSERT_FALSE(zero_dimensions);
   ASSERT_FALSE(excessive_dimensions);
+  ASSERT_FALSE(invalid_metric);
   EXPECT_EQ(uppercase.error().code, ErrorCode::kInvalidArgument);
   EXPECT_EQ(path.error().code, ErrorCode::kInvalidArgument);
   EXPECT_EQ(zero_dimensions.error().code, ErrorCode::kInvalidArgument);
   EXPECT_EQ(excessive_dimensions.error().code, ErrorCode::kInvalidArgument);
+  EXPECT_EQ(invalid_metric.error().code, ErrorCode::kInvalidArgument);
 }
 
 TEST(CollectionTest, InsertsAndRetrievesRecordSnapshot) {
