@@ -2,14 +2,17 @@
 
 #include <chrono>
 #include <cstddef>
+#include <memory>
 #include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
 #include <vector>
 
-#include "rune/record.hpp"
+#include "rune/index/index_config.hpp"
+#include "rune/index/vector_index.hpp"
 #include "rune/metadata.hpp"
+#include "rune/record.hpp"
 #include "rune/result.hpp"
 #include "rune/vector/distance.hpp"
 
@@ -23,6 +26,7 @@ struct CollectionConfig {
   std::string name;
   std::size_t dimensions;
   vector::DistanceMetric metric;
+  index::IndexConfig index{};
 };
 
 class Collection {
@@ -49,16 +53,20 @@ class Collection {
   [[nodiscard]] Result<std::vector<SearchResult>> search(std::span<const float> query,
                                                           std::size_t top_k,
                                                           const FilterExpression* filter =
-                                                              nullptr) const;
+                                                              nullptr,
+                                                          const index::SearchOptions& options =
+                                                              {}) const;
 
   [[nodiscard]] const CollectionConfig& config() const noexcept { return config_; }
   [[nodiscard]] std::size_t active_size() const noexcept { return active_size_; }
   [[nodiscard]] std::size_t allocated_size() const noexcept { return records_.size(); }
 
  private:
-  explicit Collection(CollectionConfig config);
+  Collection(CollectionConfig config,
+             std::unique_ptr<index::VectorIndex> index);
 
   CollectionConfig config_;
+  std::unique_ptr<index::VectorIndex> index_;
   std::vector<Record> records_;
   std::unordered_map<ExternalId, InternalId> external_to_internal_;
   std::size_t active_size_{0};

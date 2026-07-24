@@ -5,7 +5,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
-#include <queue>
+#include <memory>
 #include <span>
 #include <string>
 #include <string_view>
@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "rune/error.hpp"
+#include "rune/index/vector_index.hpp"
 #include "rune/metadata.hpp"
 #include "rune/record.hpp"
 #include "rune/result.hpp"
@@ -53,6 +54,11 @@ Status validate_collection_config(const CollectionConfig& config) {
         {ErrorCode::kInvalidArgument, "collection distance metric is invalid"});
   }
 
+  const auto index_status = index::validate_config(config.index);
+  if (!index_status) {
+    return index_status;
+  }
+
   return Status::success();
 }
 
@@ -79,19 +85,6 @@ Error record_not_found(std::string_view external_id) {
   return {ErrorCode::kRecordNotFound, "record '" + std::string(external_id) + "' was not found"};
 }
 
-bool is_better(const SearchResult& left, const SearchResult& right) noexcept {
-  if (left.distance != right.distance) {
-    return left.distance < right.distance;
-  }
-  return left.internal_id < right.internal_id;
-}
-
-struct BetterResult {
-  bool operator()(const SearchResult& left, const SearchResult& right) const noexcept {
-    return is_better(left, right);
-  }
-};
-
 }  // namespace
 
 Result<Collection> Collection::create(CollectionConfig config) {
@@ -100,10 +93,17 @@ Result<Collection> Collection::create(CollectionConfig config) {
     return Result<Collection>::failure(status.error());
   }
 
-  return Result<Collection>::success(Collection(std::move(config)));
+  auto index = index::create_vector_index(config.index, config.metric);
+  if (!index) {
+    return Result<Collection>::failure(index.error());
+  }
+  return Result<Collection>::success(
+      Collection(std::move(config), std::move(index).value()));
 }
 
-Collection::Collection(CollectionConfig config) : config_(std::move(config)) {}
+Collection::Collection(CollectionConfig config,
+                       std::unique_ptr<index::VectorIndex> index)
+    : config_(std::move(config)), index_(std::move(index)) {}
 
 Status Collection::validate_insert(std::string_view external_id,
                                    std::span<const float> vector,
@@ -166,6 +166,12 @@ Result<InternalId> Collection::insert(
     throw;
   }
 
+  const auto index_status = index_->insert(internal_id, records_);
+  if (!index_status) {
+    external_to_internal_.erase(records_.back().external_id);
+    records_.pop_back();
+    return Result<InternalId>::failure(index_status.error());
+  }
   ++active_size_;
   return Result<InternalId>::success(internal_id);
 }
@@ -199,6 +205,10 @@ Status Collection::remove(std::string_view external_id) {
     return Status::failure(record_not_found(external_id));
   }
 
+  const auto index_status = index_->remove(record.internal_id);
+  if (!index_status) {
+    return index_status;
+  }
   record.deleted = true;
   assert(active_size_ > 0);
   --active_size_;
@@ -207,7 +217,8 @@ Status Collection::remove(std::string_view external_id) {
 
 Result<std::vector<SearchResult>> Collection::search(std::span<const float> query,
                                                      std::size_t top_k,
-                                                     const FilterExpression* filter) const {
+                                                     const FilterExpression* filter,
+                                                     const index::SearchOptions& options) const {
   if (top_k == 0) {
     return Result<std::vector<SearchResult>>::failure(
         {ErrorCode::kInvalidTopK, "top_k must be greater than zero"});
@@ -225,34 +236,23 @@ Result<std::vector<SearchResult>> Collection::search(std::span<const float> quer
     }
   }
 
-  std::priority_queue<SearchResult, std::vector<SearchResult>, BetterResult> best_results;
-  for (const Record& record : records_) {
-    if (record.deleted ||
-        (filter != nullptr && !matches_filter(record.metadata, *filter))) {
-      continue;
-    }
-
-    SearchResult candidate{
-        .internal_id = record.internal_id,
-        .external_id = record.external_id,
-        .distance = vector::distance_unchecked(query, record.vector, config_.metric),
-    };
-
-    if (best_results.size() < top_k) {
-      best_results.push(std::move(candidate));
-    } else if (is_better(candidate, best_results.top())) {
-      best_results.pop();
-      best_results.push(std::move(candidate));
-    }
+  auto candidates = index_->search(query, top_k, records_, filter, options);
+  if (!candidates) {
+    return Result<std::vector<SearchResult>>::failure(candidates.error());
   }
 
   std::vector<SearchResult> results;
-  results.reserve(best_results.size());
-  while (!best_results.empty()) {
-    results.push_back(best_results.top());
-    best_results.pop();
+  results.reserve(candidates.value().size());
+  for (const auto& candidate : candidates.value()) {
+    const auto record_index =
+        static_cast<std::size_t>(candidate.internal_id.value);
+    assert(record_index < records_.size());
+    results.push_back({
+        .internal_id = candidate.internal_id,
+        .external_id = records_[record_index].external_id,
+        .distance = candidate.distance,
+    });
   }
-  std::ranges::sort(results, is_better);
 
   return Result<std::vector<SearchResult>>::success(std::move(results));
 }
