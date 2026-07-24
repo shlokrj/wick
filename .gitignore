@@ -1,0 +1,31 @@
+# build output
+/build/
+/build-*/
+/cmake-build-*/
+/out/
+
+# compiler and test artifacts
+*.gcda
+*.gcno
+*.profraw
+*.profdata
+compile_commands.json
+
+# editors and operating systems
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# local AI working material
+/.ai/
+/.claude/
+/.codex/
+AGENTS.md
+**/AGENTS.md
+SKILL.md
+**/SKILL.md
+SPEC.md
+**/SPEC.md
+README.md
+**/README.md
