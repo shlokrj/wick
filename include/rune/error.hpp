@@ -15,6 +15,8 @@ enum class ErrorCode {
   kCollectionAlreadyExists,
   kCollectionNotFound,
   kInvalidTopK,
+  kStorageError,
+  kCorruptionDetected,
   kInternalError,
 };
 
@@ -38,6 +40,10 @@ enum class ErrorCode {
       return "COLLECTION_NOT_FOUND";
     case ErrorCode::kInvalidTopK:
       return "INVALID_TOP_K";
+    case ErrorCode::kStorageError:
+      return "STORAGE_ERROR";
+    case ErrorCode::kCorruptionDetected:
+      return "CORRUPTION_DETECTED";
     case ErrorCode::kInternalError:
       return "INTERNAL_ERROR";
   }

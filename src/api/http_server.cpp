@@ -59,6 +59,8 @@ int status_for_error(ErrorCode code) {
     case ErrorCode::kZeroNormVector:
     case ErrorCode::kInvalidTopK:
       return httplib::StatusCode::UnprocessableContent_422;
+    case ErrorCode::kStorageError:
+    case ErrorCode::kCorruptionDetected:
     case ErrorCode::kInternalError:
       return httplib::StatusCode::InternalServerError_500;
   }

@@ -27,6 +27,7 @@ add_library(
     src/common/checksum.cpp
     src/collection.cpp
     src/service/rune_service.cpp
+    src/storage/serializer.cpp
     src/vector/distance.cpp
     src/vector/validation.cpp
 )
@@ -71,6 +72,7 @@ if(BUILD_TESTING)
     tests/checksum_test.cpp
     tests/distance_test.cpp
     tests/service_test.cpp
+    tests/storage/serializer_test.cpp
     tests/validation_test.cpp
     tests/version_test.cpp
   )
