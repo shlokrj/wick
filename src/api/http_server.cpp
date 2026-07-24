@@ -484,6 +484,10 @@ class HttpServer::Impl {
  public:
   explicit Impl(RuneService& service) : service_(service) {
     server_.set_payload_max_length(kMaxRequestBytes);
+    // A search that includes vectors currently resolves result records after
+    // candidate search. Keep Phase 2 requests serialized until collection-level
+    // read snapshots are introduced with the Phase 8 concurrency model.
+    server_.new_task_queue = [] { return new httplib::ThreadPool(1); };
 
     server_.Get("/v1/health", [](const httplib::Request&, httplib::Response& response) {
       respond_json(response, httplib::StatusCode::OK_200,
