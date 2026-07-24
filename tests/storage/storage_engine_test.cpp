@@ -43,6 +43,10 @@ class StorageEngineTest : public ::testing::Test {
     return data_directory_ / "documents" / "records.dat";
   }
 
+  [[nodiscard]] std::filesystem::path manifest_path() const {
+    return data_directory_ / "documents" / "manifest.json";
+  }
+
   static std::atomic<std::uint64_t> next_directory_;
   std::filesystem::path data_directory_;
 };
@@ -141,6 +145,66 @@ TEST_F(StorageEngineTest, RejectsMalformedRecordsHeader) {
     ASSERT_TRUE(records);
     records.put('X');
     ASSERT_TRUE(records);
+  }
+
+  const auto reopened = rune::storage::StorageEngine::open(data_directory_);
+
+  ASSERT_FALSE(reopened);
+  EXPECT_EQ(reopened.error().code, rune::ErrorCode::kCorruptionDetected);
+}
+
+TEST_F(StorageEngineTest, RejectsMalformedMutationFrameHeader) {
+  auto opened = rune::storage::StorageEngine::open(data_directory_);
+  ASSERT_TRUE(opened);
+  ASSERT_TRUE(opened.value()->create_collection(config()));
+  ASSERT_TRUE(opened.value()->append_insert("documents", "first",
+                                            std::vector<float>{1.0F, 0.0F, 0.0F}));
+  ASSERT_TRUE(opened.value()->close());
+
+  {
+    std::fstream records(records_path(), std::ios::binary | std::ios::in | std::ios::out);
+    ASSERT_TRUE(records);
+    records.seekp(static_cast<std::streamoff>(rune::storage::kRecordsFileHeaderBytes));
+    records.put('X');
+    ASSERT_TRUE(records);
+  }
+
+  const auto reopened = rune::storage::StorageEngine::open(data_directory_);
+
+  ASSERT_FALSE(reopened);
+  EXPECT_EQ(reopened.error().code, rune::ErrorCode::kCorruptionDetected);
+}
+
+TEST_F(StorageEngineTest, TruncatesAnIncompleteFinalPayload) {
+  auto opened = rune::storage::StorageEngine::open(data_directory_);
+  ASSERT_TRUE(opened);
+  ASSERT_TRUE(opened.value()->create_collection(config()));
+  ASSERT_TRUE(opened.value()->append_insert("documents", "first",
+                                            std::vector<float>{1.0F, 0.0F, 0.0F}));
+  ASSERT_TRUE(opened.value()->close());
+  const auto complete_size = std::filesystem::file_size(records_path());
+  ASSERT_GT(complete_size, rune::storage::kRecordsFileHeaderBytes);
+  std::filesystem::resize_file(records_path(), complete_size - 1U);
+
+  auto reopened = rune::storage::StorageEngine::open(data_directory_);
+
+  ASSERT_TRUE(reopened);
+  ASSERT_EQ(reopened.value()->take_loaded_collections().at(0).mutations.size(), 0U);
+  EXPECT_EQ(std::filesystem::file_size(records_path()),
+            rune::storage::kRecordsFileHeaderBytes);
+}
+
+TEST_F(StorageEngineTest, RejectsMalformedManifest) {
+  auto opened = rune::storage::StorageEngine::open(data_directory_);
+  ASSERT_TRUE(opened);
+  ASSERT_TRUE(opened.value()->create_collection(config()));
+  ASSERT_TRUE(opened.value()->close());
+
+  {
+    std::ofstream manifest(manifest_path(), std::ios::binary | std::ios::trunc);
+    ASSERT_TRUE(manifest);
+    manifest << "{not-json";
+    ASSERT_TRUE(manifest);
   }
 
   const auto reopened = rune::storage::StorageEngine::open(data_directory_);
