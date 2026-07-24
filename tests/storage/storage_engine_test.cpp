@@ -1,10 +1,12 @@
 #include <gtest/gtest.h>
 
 #include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <span>
 #include <string>
 #include <system_error>
 #include <vector>
@@ -17,6 +19,7 @@
 #include "rune/metadata.hpp"
 #include "rune/storage/storage_engine.hpp"
 #include "rune/vector/distance.hpp"
+#include "rune/wal/log_record.hpp"
 
 namespace {
 
@@ -49,11 +52,108 @@ class StorageEngineTest : public ::testing::Test {
     return data_directory_ / "documents" / "manifest.json";
   }
 
+  [[nodiscard]] std::filesystem::path wal_path() const {
+    return data_directory_ / "documents" /
+           std::string(rune::storage::kWalFilename);
+  }
+
   static std::atomic<std::uint64_t> next_directory_;
   std::filesystem::path data_directory_;
 };
 
 std::atomic<std::uint64_t> StorageEngineTest::next_directory_{0};
+
+std::vector<std::byte> read_binary_file(
+    const std::filesystem::path& path) {
+  std::ifstream file(path, std::ios::binary);
+  EXPECT_TRUE(file);
+  const auto size = std::filesystem::file_size(path);
+  std::vector<std::byte> bytes(static_cast<std::size_t>(size));
+  file.read(reinterpret_cast<char*>(bytes.data()),
+            static_cast<std::streamsize>(bytes.size()));
+  EXPECT_TRUE(file);
+  return bytes;
+}
+
+void append_binary_file(const std::filesystem::path& path,
+                        std::span<const std::byte> bytes) {
+  std::ofstream file(path, std::ios::binary | std::ios::app);
+  ASSERT_TRUE(file);
+  file.write(reinterpret_cast<const char*>(bytes.data()),
+             static_cast<std::streamsize>(bytes.size()));
+  ASSERT_TRUE(file);
+}
+
+rune::wal::LogRecord read_checkpoint(
+    const std::filesystem::path& path) {
+  const auto bytes = read_binary_file(path);
+  EXPECT_EQ(bytes.size(), rune::wal::kWalFileHeaderBytes +
+                              rune::wal::kWalRecordHeaderBytes);
+  if (bytes.size() < rune::wal::kWalFileHeaderBytes +
+                         rune::wal::kWalRecordHeaderBytes) {
+    return {};
+  }
+  const auto record_bytes =
+      std::span(bytes).subspan(rune::wal::kWalFileHeaderBytes);
+  auto header = rune::wal::decode_log_record_header(
+      record_bytes.first(rune::wal::kWalRecordHeaderBytes));
+  EXPECT_TRUE(header);
+  if (!header) {
+    return {};
+  }
+  auto record = rune::wal::decode_log_record(
+      header.value(),
+      record_bytes.first(rune::wal::kWalRecordHeaderBytes),
+      record_bytes.subspan(rune::wal::kWalRecordHeaderBytes));
+  EXPECT_TRUE(record);
+  if (!record) {
+    return {};
+  }
+  return std::move(record).value();
+}
+
+struct EncodedWalTransaction {
+  std::vector<std::byte> mutation;
+  std::vector<std::byte> commit;
+};
+
+EncodedWalTransaction encode_wal_transaction(
+    const rune::storage::Mutation& mutation,
+    const rune::CollectionConfig& config, std::uint64_t first_lsn) {
+  auto primary =
+      rune::storage::encode_mutation_frame(mutation, config);
+  EXPECT_TRUE(primary);
+  if (!primary) {
+    return {};
+  }
+  const auto type =
+      mutation.type == rune::storage::MutationType::kInsert
+          ? rune::wal::LogRecordType::kInsert
+          : rune::wal::LogRecordType::kDelete;
+  auto wal_mutation = rune::wal::encode_log_record({
+      .type = type,
+      .lsn = first_lsn,
+      .transaction_id = mutation.sequence,
+      .mutation_sequence = mutation.sequence,
+      .payload = primary.value(),
+  });
+  auto commit = rune::wal::encode_log_record({
+      .type = rune::wal::LogRecordType::kCommit,
+      .lsn = first_lsn + 1U,
+      .transaction_id = mutation.sequence,
+      .mutation_sequence = mutation.sequence,
+      .payload = {},
+  });
+  EXPECT_TRUE(wal_mutation);
+  EXPECT_TRUE(commit);
+  if (!wal_mutation || !commit) {
+    return {};
+  }
+  return {
+      .mutation = std::move(wal_mutation).value(),
+      .commit = std::move(commit).value(),
+  };
+}
 
 TEST_F(StorageEngineTest, PersistsAndReloadsCollectionMutations) {
   auto opened = rune::storage::StorageEngine::open(data_directory_);
@@ -115,6 +215,240 @@ TEST_F(StorageEngineTest, PersistsHnswConfiguration) {
 
   ASSERT_EQ(loaded.size(), 1U);
   EXPECT_EQ(loaded[0].config, hnsw);
+}
+
+TEST_F(StorageEngineTest, CreatesAndCheckpointsWalFiles) {
+  auto opened = rune::storage::StorageEngine::open(data_directory_);
+  ASSERT_TRUE(opened);
+  ASSERT_TRUE(opened.value()->create_collection(config()));
+  const auto initial = read_checkpoint(wal_path());
+  EXPECT_EQ(initial.type, rune::wal::LogRecordType::kCheckpoint);
+  EXPECT_EQ(initial.lsn, 1U);
+  EXPECT_EQ(initial.mutation_sequence, 0U);
+
+  ASSERT_TRUE(opened.value()->append_insert(
+      "documents", "first", std::vector<float>{1.0F, 0.0F, 0.0F}));
+  EXPECT_GT(std::filesystem::file_size(wal_path()),
+            rune::wal::kWalFileHeaderBytes +
+                rune::wal::kWalRecordHeaderBytes);
+  ASSERT_TRUE(opened.value()->flush());
+
+  const auto flushed = read_checkpoint(wal_path());
+  EXPECT_EQ(flushed.type, rune::wal::LogRecordType::kCheckpoint);
+  EXPECT_EQ(flushed.lsn, 4U);
+  EXPECT_EQ(flushed.mutation_sequence, 1U);
+}
+
+TEST_F(StorageEngineTest, MigratesACollectionWithoutWal) {
+  auto opened = rune::storage::StorageEngine::open(data_directory_);
+  ASSERT_TRUE(opened);
+  ASSERT_TRUE(opened.value()->create_collection(config()));
+  ASSERT_TRUE(opened.value()->append_insert(
+      "documents", "legacy", std::vector<float>{1.0F, 0.0F, 0.0F}));
+  ASSERT_TRUE(opened.value()->close());
+  ASSERT_TRUE(std::filesystem::remove(wal_path()));
+
+  auto migrated = rune::storage::StorageEngine::open(data_directory_);
+
+  ASSERT_TRUE(migrated);
+  const auto loaded = migrated.value()->take_loaded_collections();
+  ASSERT_EQ(loaded.size(), 1U);
+  ASSERT_EQ(loaded[0].mutations.size(), 1U);
+  EXPECT_EQ(loaded[0].mutations[0].external_id, "legacy");
+  const auto checkpoint = read_checkpoint(wal_path());
+  EXPECT_EQ(checkpoint.lsn, 1U);
+  EXPECT_EQ(checkpoint.mutation_sequence, 1U);
+}
+
+TEST_F(StorageEngineTest, RedoesCommittedInsertAndRemainsIdempotent) {
+  auto opened = rune::storage::StorageEngine::open(data_directory_);
+  ASSERT_TRUE(opened);
+  ASSERT_TRUE(opened.value()->create_collection(config()));
+  ASSERT_TRUE(opened.value()->close());
+  const auto checkpoint = read_checkpoint(wal_path());
+  const rune::storage::Mutation mutation{
+      .type = rune::storage::MutationType::kInsert,
+      .external_id = "recovered",
+      .vector = {1.0F, 0.0F, 0.0F},
+      .sequence = 1,
+      .created_at = std::chrono::system_clock::time_point{
+          std::chrono::milliseconds{1'700'000'000'123}},
+      .metadata = {{"source", std::string("wal")}},
+  };
+  const auto transaction =
+      encode_wal_transaction(mutation, config(), checkpoint.lsn + 1U);
+  append_binary_file(wal_path(), transaction.mutation);
+  append_binary_file(wal_path(), transaction.commit);
+  ASSERT_TRUE(
+      std::filesystem::remove(data_directory_ / ".clean-shutdown"));
+
+  auto recovered = rune::storage::StorageEngine::open(data_directory_);
+  ASSERT_TRUE(recovered);
+  EXPECT_FALSE(recovered.value()->previous_shutdown_was_clean());
+  const auto loaded = recovered.value()->take_loaded_collections();
+  ASSERT_EQ(loaded.size(), 1U);
+  ASSERT_EQ(loaded[0].mutations.size(), 1U);
+  EXPECT_EQ(loaded[0].mutations[0].external_id, "recovered");
+  EXPECT_EQ(loaded[0].mutations[0].metadata, mutation.metadata);
+  const auto recovered_primary_size =
+      std::filesystem::file_size(records_path());
+  ASSERT_TRUE(recovered.value()->close());
+  recovered.value().reset();
+
+  auto repeated = rune::storage::StorageEngine::open(data_directory_);
+  ASSERT_TRUE(repeated);
+  ASSERT_EQ(repeated.value()
+                ->take_loaded_collections()
+                .at(0)
+                .mutations.size(),
+            1U);
+  EXPECT_EQ(std::filesystem::file_size(records_path()),
+            recovered_primary_size);
+}
+
+TEST_F(StorageEngineTest, IgnoresAndRemovesUncommittedMutation) {
+  auto opened = rune::storage::StorageEngine::open(data_directory_);
+  ASSERT_TRUE(opened);
+  ASSERT_TRUE(opened.value()->create_collection(config()));
+  ASSERT_TRUE(opened.value()->close());
+  const auto checkpoint_size = std::filesystem::file_size(wal_path());
+  const auto checkpoint = read_checkpoint(wal_path());
+  const rune::storage::Mutation mutation{
+      .type = rune::storage::MutationType::kInsert,
+      .external_id = "uncommitted",
+      .vector = {1.0F, 0.0F, 0.0F},
+      .sequence = 1,
+      .metadata = {},
+  };
+  const auto transaction =
+      encode_wal_transaction(mutation, config(), checkpoint.lsn + 1U);
+  append_binary_file(wal_path(), transaction.mutation);
+
+  auto recovered = rune::storage::StorageEngine::open(data_directory_);
+
+  ASSERT_TRUE(recovered);
+  EXPECT_TRUE(recovered.value()
+                  ->take_loaded_collections()
+                  .at(0)
+                  .mutations.empty());
+  EXPECT_EQ(std::filesystem::file_size(wal_path()), checkpoint_size);
+  EXPECT_EQ(std::filesystem::file_size(records_path()),
+            rune::storage::kRecordsFileHeaderBytes);
+}
+
+TEST_F(StorageEngineTest, RedoesCommittedDelete) {
+  auto opened = rune::storage::StorageEngine::open(data_directory_);
+  ASSERT_TRUE(opened);
+  ASSERT_TRUE(opened.value()->create_collection(config()));
+  ASSERT_TRUE(opened.value()->append_insert(
+      "documents", "deleted-after-crash",
+      std::vector<float>{1.0F, 0.0F, 0.0F}));
+  ASSERT_TRUE(opened.value()->close());
+  const auto checkpoint = read_checkpoint(wal_path());
+  const rune::storage::Mutation mutation{
+      .type = rune::storage::MutationType::kDelete,
+      .external_id = "deleted-after-crash",
+      .vector = {},
+      .sequence = 2,
+      .metadata = {},
+  };
+  const auto transaction =
+      encode_wal_transaction(mutation, config(), checkpoint.lsn + 1U);
+  append_binary_file(wal_path(), transaction.mutation);
+  append_binary_file(wal_path(), transaction.commit);
+
+  auto recovered = rune::storage::StorageEngine::open(data_directory_);
+
+  ASSERT_TRUE(recovered);
+  const auto loaded = recovered.value()->take_loaded_collections();
+  ASSERT_EQ(loaded.at(0).mutations.size(), 2U);
+  EXPECT_EQ(loaded[0].mutations[1].type,
+            rune::storage::MutationType::kDelete);
+  EXPECT_EQ(loaded[0].mutations[1].external_id,
+            "deleted-after-crash");
+}
+
+TEST_F(StorageEngineTest, TruncatesIncompleteWalTailAndPendingMutation) {
+  auto opened = rune::storage::StorageEngine::open(data_directory_);
+  ASSERT_TRUE(opened);
+  ASSERT_TRUE(opened.value()->create_collection(config()));
+  ASSERT_TRUE(opened.value()->close());
+  const auto checkpoint_size = std::filesystem::file_size(wal_path());
+  const auto checkpoint = read_checkpoint(wal_path());
+  const rune::storage::Mutation mutation{
+      .type = rune::storage::MutationType::kInsert,
+      .external_id = "torn",
+      .vector = {1.0F, 0.0F, 0.0F},
+      .sequence = 1,
+      .metadata = {},
+  };
+  const auto transaction =
+      encode_wal_transaction(mutation, config(), checkpoint.lsn + 1U);
+  append_binary_file(wal_path(), transaction.mutation);
+  append_binary_file(
+      wal_path(),
+      std::span(transaction.commit).first(
+          rune::wal::kWalRecordHeaderBytes - 1U));
+
+  auto recovered = rune::storage::StorageEngine::open(data_directory_);
+
+  ASSERT_TRUE(recovered);
+  EXPECT_TRUE(recovered.value()
+                  ->take_loaded_collections()
+                  .at(0)
+                  .mutations.empty());
+  EXPECT_EQ(std::filesystem::file_size(wal_path()), checkpoint_size);
+}
+
+TEST_F(StorageEngineTest, RejectsCompleteWalChecksumCorruption) {
+  auto opened = rune::storage::StorageEngine::open(data_directory_);
+  ASSERT_TRUE(opened);
+  ASSERT_TRUE(opened.value()->create_collection(config()));
+  ASSERT_TRUE(opened.value()->close());
+  const auto checkpoint = read_checkpoint(wal_path());
+  const rune::storage::Mutation mutation{
+      .type = rune::storage::MutationType::kInsert,
+      .external_id = "corrupt",
+      .vector = {1.0F, 0.0F, 0.0F},
+      .sequence = 1,
+      .metadata = {},
+  };
+  auto transaction =
+      encode_wal_transaction(mutation, config(), checkpoint.lsn + 1U);
+  transaction.mutation.back() ^= std::byte{0x01};
+  append_binary_file(wal_path(), transaction.mutation);
+
+  const auto recovered =
+      rune::storage::StorageEngine::open(data_directory_);
+
+  ASSERT_FALSE(recovered);
+  EXPECT_EQ(recovered.error().code,
+            rune::ErrorCode::kCorruptionDetected);
+}
+
+TEST_F(StorageEngineTest, RejectsNoncontiguousWalLsn) {
+  auto opened = rune::storage::StorageEngine::open(data_directory_);
+  ASSERT_TRUE(opened);
+  ASSERT_TRUE(opened.value()->create_collection(config()));
+  ASSERT_TRUE(opened.value()->close());
+  const auto checkpoint = read_checkpoint(wal_path());
+  const rune::storage::Mutation mutation{
+      .type = rune::storage::MutationType::kInsert,
+      .external_id = "gap",
+      .vector = {1.0F, 0.0F, 0.0F},
+      .sequence = 1,
+      .metadata = {},
+  };
+  const auto transaction =
+      encode_wal_transaction(mutation, config(), checkpoint.lsn + 2U);
+  append_binary_file(wal_path(), transaction.mutation);
+
+  const auto recovered =
+      rune::storage::StorageEngine::open(data_directory_);
+
+  ASSERT_FALSE(recovered);
+  EXPECT_EQ(recovered.error().code,
+            rune::ErrorCode::kCorruptionDetected);
 }
 
 TEST_F(StorageEngineTest, TruncatesAnIncompleteFinalFrame) {

@@ -20,8 +20,10 @@
 #include "rune/index/vector_index.hpp"
 #include "rune/metadata.hpp"
 #include "rune/service/rune_service.hpp"
+#include "rune/storage/serializer.hpp"
 #include "rune/storage/storage_engine.hpp"
 #include "rune/vector/distance.hpp"
+#include "rune/wal/log_record.hpp"
 
 namespace {
 
@@ -89,6 +91,59 @@ std::filesystem::path index_path(
     const std::filesystem::path& data_directory) {
   return data_directory / "points" /
          std::string(rune::storage::kIndexSnapshotFilename);
+}
+
+void append_committed_wal_mutation(
+    const std::filesystem::path& data_directory,
+    const rune::storage::Mutation& mutation,
+    const CollectionConfig& config) {
+  const auto path =
+      data_directory / config.name /
+      std::string(rune::storage::kWalFilename);
+  std::ifstream input(path, std::ios::binary);
+  ASSERT_TRUE(input);
+  input.seekg(
+      static_cast<std::streamoff>(rune::wal::kWalFileHeaderBytes));
+  std::array<std::byte, rune::wal::kWalRecordHeaderBytes> checkpoint_bytes{};
+  input.read(reinterpret_cast<char*>(checkpoint_bytes.data()),
+             static_cast<std::streamsize>(checkpoint_bytes.size()));
+  ASSERT_TRUE(input);
+  auto checkpoint =
+      rune::wal::decode_log_record_header(checkpoint_bytes);
+  ASSERT_TRUE(checkpoint);
+
+  auto primary =
+      rune::storage::encode_mutation_frame(mutation, config);
+  ASSERT_TRUE(primary);
+  const auto type =
+      mutation.type == rune::storage::MutationType::kInsert
+          ? rune::wal::LogRecordType::kInsert
+          : rune::wal::LogRecordType::kDelete;
+  auto wal_mutation = rune::wal::encode_log_record({
+      .type = type,
+      .lsn = checkpoint.value().lsn + 1U,
+      .transaction_id = mutation.sequence,
+      .mutation_sequence = mutation.sequence,
+      .payload = primary.value(),
+  });
+  auto commit = rune::wal::encode_log_record({
+      .type = rune::wal::LogRecordType::kCommit,
+      .lsn = checkpoint.value().lsn + 2U,
+      .transaction_id = mutation.sequence,
+      .mutation_sequence = mutation.sequence,
+      .payload = {},
+  });
+  ASSERT_TRUE(wal_mutation);
+  ASSERT_TRUE(commit);
+
+  std::ofstream output(path, std::ios::binary | std::ios::app);
+  ASSERT_TRUE(output);
+  output.write(
+      reinterpret_cast<const char*>(wal_mutation.value().data()),
+      static_cast<std::streamsize>(wal_mutation.value().size()));
+  output.write(reinterpret_cast<const char*>(commit.value().data()),
+               static_cast<std::streamsize>(commit.value().size()));
+  ASSERT_TRUE(output);
 }
 
 TEST(RuneServiceTest, CreatesListsAndInspectsCollectionsInNameOrder) {
@@ -469,6 +524,53 @@ TEST(RuneServiceTest, RebuildsSnapshotMadeStaleByLaterMutation) {
   EXPECT_EQ(inspected.value().allocated_records, 17U);
   EXPECT_EQ(inspected.value().index_recovery,
             rune::IndexRecoveryState::kRebuilt);
+}
+
+TEST(RuneServiceTest, RebuildsHnswAfterWalRedo) {
+  TempDataDirectory data_directory;
+  create_persistent_hnsw(data_directory.path(), 16);
+  const CollectionConfig config{
+      .name = "points",
+      .dimensions = 2,
+      .metric = DistanceMetric::kEuclidean,
+      .index = persistent_hnsw_config(),
+  };
+  append_committed_wal_mutation(
+      data_directory.path(),
+      {
+          .type = rune::storage::MutationType::kInsert,
+          .external_id = "recovered-point",
+          .vector = {99.0F, 1.0F},
+          .sequence = 17,
+          .created_at = std::chrono::system_clock::time_point{
+              std::chrono::milliseconds{1'700'000'000'123}},
+          .metadata = {{"source", std::string("wal")}},
+      },
+      config);
+  ASSERT_TRUE(std::filesystem::remove(
+      data_directory.path() / ".clean-shutdown"));
+
+  auto reopened = RuneService::open(data_directory.path());
+
+  ASSERT_TRUE(reopened);
+  const auto inspected = reopened.value()->get_collection("points");
+  const auto recovered =
+      reopened.value()->get_record("points", "recovered-point");
+  ASSERT_TRUE(inspected);
+  ASSERT_TRUE(recovered);
+  EXPECT_EQ(inspected.value().allocated_records, 17U);
+  EXPECT_EQ(inspected.value().index_recovery,
+            rune::IndexRecoveryState::kRebuilt);
+  EXPECT_EQ(recovered.value().vector,
+            (std::vector<float>{99.0F, 1.0F}));
+  EXPECT_EQ(std::get<std::string>(
+                recovered.value().metadata.at("source")),
+            "wal");
+  const auto searched = reopened.value()->search(
+      "points", std::array<float, 2>{99.0F, 1.0F}, 1);
+  ASSERT_TRUE(searched);
+  ASSERT_EQ(searched.value().size(), 1U);
+  EXPECT_EQ(searched.value()[0].external_id, "recovered-point");
 }
 
 TEST(RuneServiceTest, RemovesAbandonedTemporarySnapshotAndKeepsValidIndex) {
