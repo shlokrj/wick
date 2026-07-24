@@ -209,7 +209,7 @@ TEST_F(StorageEngineTest, RejectsMalformedMutationFrameHeader) {
   EXPECT_EQ(reopened.error().code, rune::ErrorCode::kCorruptionDetected);
 }
 
-TEST_F(StorageEngineTest, TruncatesAnIncompleteFinalPayload) {
+TEST_F(StorageEngineTest, RejectsPrimaryTruncationCoveredByCheckpoint) {
   auto opened = rune::storage::StorageEngine::open(data_directory_);
   ASSERT_TRUE(opened);
   ASSERT_TRUE(opened.value()->create_collection(config()));
@@ -222,8 +222,8 @@ TEST_F(StorageEngineTest, TruncatesAnIncompleteFinalPayload) {
 
   auto reopened = rune::storage::StorageEngine::open(data_directory_);
 
-  ASSERT_TRUE(reopened);
-  ASSERT_EQ(reopened.value()->take_loaded_collections().at(0).mutations.size(), 0U);
+  ASSERT_FALSE(reopened);
+  EXPECT_EQ(reopened.error().code, rune::ErrorCode::kCorruptionDetected);
   EXPECT_EQ(std::filesystem::file_size(records_path()),
             rune::storage::kRecordsFileHeaderBytes);
 }

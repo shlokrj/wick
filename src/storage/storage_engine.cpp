@@ -14,6 +14,7 @@
 #include <limits>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -33,6 +34,7 @@
 #include "rune/storage/serializer.hpp"
 #include "rune/types.hpp"
 #include "rune/vector/distance.hpp"
+#include "rune/wal/log_record.hpp"
 
 namespace rune::storage {
 namespace {
@@ -463,6 +465,366 @@ Result<std::vector<Mutation>> scan_records_file(const std::filesystem::path& pat
   return Result<std::vector<Mutation>>::success(std::move(mutations));
 }
 
+struct WalScanResult {
+  std::uint64_t checkpoint_sequence;
+  std::uint64_t next_lsn;
+  std::vector<Mutation> committed_mutations;
+};
+
+struct PendingWalMutation {
+  Mutation mutation;
+  std::uint64_t transaction_id;
+  std::uint64_t lsn;
+  std::uint64_t frame_start;
+};
+
+Result<std::vector<std::byte>> encode_checkpoint_wal(
+    std::uint64_t mutation_sequence, std::uint64_t lsn) {
+  auto checkpoint = wal::encode_log_record({
+      .type = wal::LogRecordType::kCheckpoint,
+      .lsn = lsn,
+      .transaction_id = 0,
+      .mutation_sequence = mutation_sequence,
+      .payload = {},
+  });
+  if (!checkpoint) {
+    return Result<std::vector<std::byte>>::failure(checkpoint.error());
+  }
+
+  const auto header = wal::encode_wal_file_header();
+  std::vector<std::byte> contents;
+  contents.reserve(header.size() + checkpoint.value().size());
+  contents.insert(contents.end(), header.begin(), header.end());
+  contents.insert(contents.end(), checkpoint.value().begin(),
+                  checkpoint.value().end());
+  return Result<std::vector<std::byte>>::success(std::move(contents));
+}
+
+Status publish_wal_checkpoint(const std::filesystem::path& directory,
+                              std::uint64_t mutation_sequence,
+                              std::uint64_t lsn) {
+  auto contents = encode_checkpoint_wal(mutation_sequence, lsn);
+  if (!contents) {
+    return Status::failure(contents.error());
+  }
+
+  const auto temporary =
+      directory / std::string(kWalTemporaryFilename);
+  const auto final = directory / std::string(kWalFilename);
+  std::error_code error;
+  std::filesystem::remove(temporary, error);
+  if (error) {
+    return Status::failure(
+        storage_error("failed to clean the temporary WAL"));
+  }
+  const auto write_status = write_new_file(temporary, contents.value());
+  if (!write_status) {
+    std::filesystem::remove(temporary, error);
+    return write_status;
+  }
+  std::filesystem::rename(temporary, final, error);
+  if (error) {
+    std::filesystem::remove(temporary, error);
+    return Status::failure(
+        storage_error("failed to publish the WAL checkpoint"));
+  }
+  return sync_directory(directory);
+}
+
+Status ensure_wal_exists(const std::filesystem::path& directory,
+                         std::uint64_t primary_sequence) {
+  const auto temporary =
+      directory / std::string(kWalTemporaryFilename);
+  std::error_code error;
+  std::filesystem::remove(temporary, error);
+  if (error) {
+    return Status::failure(
+        storage_error("failed to remove a temporary WAL"));
+  }
+
+  const auto path = directory / std::string(kWalFilename);
+  const bool exists = std::filesystem::exists(path, error);
+  if (error) {
+    return Status::failure(storage_error("failed to inspect the WAL"));
+  }
+  if (!exists) {
+    return publish_wal_checkpoint(directory, primary_sequence, 1);
+  }
+  if (std::filesystem::is_symlink(path, error) ||
+      !std::filesystem::is_regular_file(path, error)) {
+    if (error) {
+      return Status::failure(
+          storage_error("failed to inspect the WAL file type"));
+    }
+    return Status::failure(
+        corruption("WAL path is not a regular file"));
+  }
+  return Status::success();
+}
+
+Result<Mutation> decode_wal_mutation(
+    const wal::LogRecord& record, const CollectionConfig& config) {
+  if (record.payload.size() < kMutationFrameHeaderBytes) {
+    return Result<Mutation>::failure(
+        corruption("WAL mutation payload is too short"));
+  }
+  const auto bytes = std::span(record.payload);
+  auto header = decode_mutation_frame_header(
+      bytes.first(kMutationFrameHeaderBytes));
+  if (!header) {
+    return Result<Mutation>::failure(header.error());
+  }
+  if (record.payload.size() !=
+      kMutationFrameHeaderBytes + header.value().payload_bytes) {
+    return Result<Mutation>::failure(
+        corruption("WAL mutation frame length is invalid"));
+  }
+  const MutationType expected_type =
+      record.type == wal::LogRecordType::kInsert
+          ? MutationType::kInsert
+          : MutationType::kDelete;
+  if (header.value().type != expected_type ||
+      header.value().sequence != record.mutation_sequence) {
+    return Result<Mutation>::failure(
+        corruption("WAL mutation does not match its record header"));
+  }
+  return decode_mutation_payload(
+      header.value(), bytes.subspan(kMutationFrameHeaderBytes), config);
+}
+
+Result<WalScanResult> scan_wal_file(
+    const std::filesystem::path& path,
+    const CollectionConfig& config) {
+  auto file = open_file(path, O_RDWR);
+  if (!file) {
+    return Result<WalScanResult>::failure(file.error());
+  }
+
+  std::array<std::byte, wal::kWalFileHeaderBytes> file_header{};
+  auto file_header_read =
+      read_at_most(file.value().get(), file_header, 0);
+  if (!file_header_read) {
+    return Result<WalScanResult>::failure(file_header_read.error());
+  }
+  if (file_header_read.value() != file_header.size()) {
+    return Result<WalScanResult>::failure(
+        corruption("WAL file header is truncated"));
+  }
+  const auto file_header_status =
+      wal::validate_wal_file_header(file_header);
+  if (!file_header_status) {
+    return Result<WalScanResult>::failure(file_header_status.error());
+  }
+
+  std::uint64_t offset = wal::kWalFileHeaderBytes;
+  std::uint64_t checkpoint_sequence = 0;
+  std::uint64_t expected_lsn = 0;
+  std::uint64_t expected_mutation_sequence = 0;
+  bool saw_checkpoint = false;
+  std::optional<PendingWalMutation> pending;
+  std::vector<Mutation> committed;
+  while (true) {
+    const std::uint64_t frame_start = offset;
+    std::array<std::byte, wal::kWalRecordHeaderBytes>
+        record_header_bytes{};
+    auto header_read = read_at_most(file.value().get(),
+                                    record_header_bytes, frame_start);
+    if (!header_read) {
+      return Result<WalScanResult>::failure(header_read.error());
+    }
+    if (header_read.value() == 0) {
+      break;
+    }
+    if (header_read.value() != record_header_bytes.size()) {
+      const auto truncate_status =
+          truncate_file(file.value().get(), frame_start);
+      if (!truncate_status) {
+        return Result<WalScanResult>::failure(truncate_status.error());
+      }
+      break;
+    }
+
+    auto record_header =
+        wal::decode_log_record_header(record_header_bytes);
+    if (!record_header) {
+      return Result<WalScanResult>::failure(record_header.error());
+    }
+    offset += wal::kWalRecordHeaderBytes;
+    std::vector<std::byte> payload(record_header.value().payload_bytes);
+    auto payload_read =
+        read_at_most(file.value().get(), payload, offset);
+    if (!payload_read) {
+      return Result<WalScanResult>::failure(payload_read.error());
+    }
+    if (payload_read.value() != payload.size()) {
+      const auto truncate_status =
+          truncate_file(file.value().get(), frame_start);
+      if (!truncate_status) {
+        return Result<WalScanResult>::failure(truncate_status.error());
+      }
+      break;
+    }
+    auto record = wal::decode_log_record(
+        record_header.value(), record_header_bytes, payload);
+    if (!record) {
+      return Result<WalScanResult>::failure(record.error());
+    }
+    offset += payload.size();
+
+    if (!saw_checkpoint) {
+      if (record.value().type != wal::LogRecordType::kCheckpoint) {
+        return Result<WalScanResult>::failure(
+            corruption("WAL does not begin with a checkpoint"));
+      }
+      saw_checkpoint = true;
+      checkpoint_sequence = record.value().mutation_sequence;
+      if (record.value().lsn ==
+          std::numeric_limits<std::uint64_t>::max() ||
+          checkpoint_sequence ==
+              std::numeric_limits<std::uint64_t>::max()) {
+        return Result<WalScanResult>::failure(
+            corruption("WAL checkpoint counters are exhausted"));
+      }
+      expected_lsn = record.value().lsn + 1U;
+      expected_mutation_sequence = checkpoint_sequence + 1U;
+      continue;
+    }
+
+    if (record.value().lsn != expected_lsn) {
+      return Result<WalScanResult>::failure(
+          corruption("WAL LSN is not contiguous"));
+    }
+    if (expected_lsn == std::numeric_limits<std::uint64_t>::max()) {
+      return Result<WalScanResult>::failure(
+          corruption("WAL LSN is exhausted"));
+    }
+    ++expected_lsn;
+
+    if (record.value().type == wal::LogRecordType::kInsert ||
+        record.value().type == wal::LogRecordType::kDelete) {
+      if (pending.has_value()) {
+        return Result<WalScanResult>::failure(
+            corruption("WAL contains interleaved transactions"));
+      }
+      if (record.value().mutation_sequence !=
+          expected_mutation_sequence) {
+        return Result<WalScanResult>::failure(
+            corruption("WAL mutation sequence is not contiguous"));
+      }
+      auto mutation = decode_wal_mutation(record.value(), config);
+      if (!mutation) {
+        return Result<WalScanResult>::failure(mutation.error());
+      }
+      pending = PendingWalMutation{
+          .mutation = std::move(mutation).value(),
+          .transaction_id = record.value().transaction_id,
+          .lsn = record.value().lsn,
+          .frame_start = frame_start,
+      };
+      continue;
+    }
+
+    if (record.value().type != wal::LogRecordType::kCommit ||
+        !pending.has_value()) {
+      return Result<WalScanResult>::failure(
+          corruption("WAL transaction state is invalid"));
+    }
+    if (record.value().transaction_id != pending->transaction_id ||
+        record.value().mutation_sequence !=
+            pending->mutation.sequence) {
+      return Result<WalScanResult>::failure(
+          corruption("WAL commit does not match its mutation"));
+    }
+    committed.push_back(std::move(pending->mutation));
+    pending.reset();
+    if (expected_mutation_sequence ==
+        std::numeric_limits<std::uint64_t>::max()) {
+      return Result<WalScanResult>::failure(
+          corruption("WAL mutation sequence is exhausted"));
+    }
+    ++expected_mutation_sequence;
+  }
+
+  if (!saw_checkpoint) {
+    return Result<WalScanResult>::failure(
+        corruption("WAL checkpoint is missing"));
+  }
+  if (pending.has_value()) {
+    const auto truncate_status =
+        truncate_file(file.value().get(), pending->frame_start);
+    if (!truncate_status) {
+      return Result<WalScanResult>::failure(truncate_status.error());
+    }
+    expected_lsn = pending->lsn;
+  }
+  return Result<WalScanResult>::success({
+      .checkpoint_sequence = checkpoint_sequence,
+      .next_lsn = expected_lsn,
+      .committed_mutations = std::move(committed),
+  });
+}
+
+bool mutations_equal(const Mutation& left, const Mutation& right) {
+  return left.type == right.type &&
+         left.external_id == right.external_id &&
+         left.vector == right.vector &&
+         left.sequence == right.sequence &&
+         left.created_at == right.created_at &&
+         left.metadata == right.metadata;
+}
+
+Status recover_from_wal(const std::filesystem::path& directory,
+                        const CollectionConfig& config,
+                        std::vector<Mutation>& primary_mutations,
+                        const WalScanResult& wal_scan) {
+  const auto primary_sequence =
+      static_cast<std::uint64_t>(primary_mutations.size());
+  if (wal_scan.checkpoint_sequence > primary_sequence) {
+    return Status::failure(
+        corruption("WAL checkpoint is newer than primary storage"));
+  }
+  const std::uint64_t primary_after_checkpoint =
+      primary_sequence - wal_scan.checkpoint_sequence;
+  if (primary_after_checkpoint >
+      wal_scan.committed_mutations.size()) {
+    return Status::failure(
+        corruption("primary storage contains a mutation missing from WAL"));
+  }
+
+  for (std::size_t index = 0;
+       index < static_cast<std::size_t>(primary_after_checkpoint);
+       ++index) {
+    const std::size_t primary_index =
+        static_cast<std::size_t>(wal_scan.checkpoint_sequence) + index;
+    if (!mutations_equal(primary_mutations[primary_index],
+                         wal_scan.committed_mutations[index])) {
+      return Status::failure(
+          corruption("primary mutation does not match its WAL record"));
+    }
+  }
+
+  const auto records_path = directory / kRecordsFilename;
+  for (std::size_t index =
+           static_cast<std::size_t>(primary_after_checkpoint);
+       index < wal_scan.committed_mutations.size(); ++index) {
+    const Mutation& mutation = wal_scan.committed_mutations[index];
+    if (mutation.sequence != primary_mutations.size() + 1U) {
+      return Status::failure(
+          corruption("WAL redo sequence is not contiguous"));
+    }
+    auto frame = encode_mutation_frame(mutation, config);
+    if (!frame) {
+      return Status::failure(frame.error());
+    }
+    const auto append_status = append_file(records_path, frame.value());
+    if (!append_status) {
+      return append_status;
+    }
+    primary_mutations.push_back(mutation);
+  }
+  return Status::success();
+}
+
 Result<std::vector<std::byte>> read_index_snapshot(
     const std::filesystem::path& directory,
     const CollectionConfig& config) {
@@ -645,6 +1007,29 @@ Result<std::vector<LoadedCollection>> StorageEngine::scan_collections() {
     if (!mutations) {
       return Result<std::vector<LoadedCollection>>::failure(mutations.error());
     }
+    if (mutations.value().size() >
+        std::numeric_limits<std::uint64_t>::max()) {
+      return Result<std::vector<LoadedCollection>>::failure(
+          corruption("primary mutation count exceeds the WAL format"));
+    }
+    const auto wal_status = ensure_wal_exists(
+        directory, static_cast<std::uint64_t>(mutations.value().size()));
+    if (!wal_status) {
+      return Result<std::vector<LoadedCollection>>::failure(
+          wal_status.error());
+    }
+    auto wal_scan = scan_wal_file(
+        directory / std::string(kWalFilename), config.value());
+    if (!wal_scan) {
+      return Result<std::vector<LoadedCollection>>::failure(
+          wal_scan.error());
+    }
+    const auto recovery_status = recover_from_wal(
+        directory, config.value(), mutations.value(), wal_scan.value());
+    if (!recovery_status) {
+      return Result<std::vector<LoadedCollection>>::failure(
+          recovery_status.error());
+    }
     auto index_snapshot = read_index_snapshot(directory, config.value());
     if (!index_snapshot) {
       return Result<std::vector<LoadedCollection>>::failure(
@@ -655,7 +1040,9 @@ Result<std::vector<LoadedCollection>> StorageEngine::scan_collections() {
         static_cast<std::uint64_t>(mutations.value().size()) + 1U;
     collections_.emplace(name,
                          CollectionState{.config = config.value(),
-                                         .next_sequence = next_sequence});
+                                         .next_sequence = next_sequence,
+                                         .next_lsn =
+                                             wal_scan.value().next_lsn});
     loaded.push_back({
         .config = std::move(config).value(),
         .mutations = std::move(mutations).value(),
@@ -675,6 +1062,10 @@ Status StorageEngine::create_collection(const CollectionConfig& config) {
   std::scoped_lock lock(mutex_);
   if (closed_) {
     return Status::failure(storage_error("storage engine is closed"));
+  }
+  if (failed_) {
+    return Status::failure(
+        storage_error("storage engine requires restart after a write failure"));
   }
   if (collections_.contains(config.name)) {
     return Status::failure(
@@ -717,6 +1108,18 @@ Status StorageEngine::create_collection(const CollectionConfig& config) {
     std::filesystem::remove_all(temporary_directory, error);
     return records_status;
   }
+  auto wal_contents = encode_checkpoint_wal(0, 1);
+  if (!wal_contents) {
+    std::filesystem::remove_all(temporary_directory, error);
+    return Status::failure(wal_contents.error());
+  }
+  const auto wal_status = write_new_file(
+      temporary_directory / std::string(kWalFilename),
+      wal_contents.value());
+  if (!wal_status) {
+    std::filesystem::remove_all(temporary_directory, error);
+    return wal_status;
+  }
   const auto temporary_sync = sync_directory(temporary_directory);
   if (!temporary_sync) {
     std::filesystem::remove_all(temporary_directory, error);
@@ -733,7 +1136,11 @@ Status StorageEngine::create_collection(const CollectionConfig& config) {
   }
 
   collections_.emplace(
-      config.name, CollectionState{.config = config, .next_sequence = 1});
+      config.name, CollectionState{
+                       .config = config,
+                       .next_sequence = 1,
+                       .next_lsn = 2,
+                   });
   return Status::success();
 }
 
@@ -741,6 +1148,10 @@ Status StorageEngine::delete_collection(std::string_view name) {
   std::scoped_lock lock(mutex_);
   if (closed_) {
     return Status::failure(storage_error("storage engine is closed"));
+  }
+  if (failed_) {
+    return Status::failure(
+        storage_error("storage engine requires restart after a write failure"));
   }
   const auto iterator = collections_.find(std::string(name));
   if (iterator == collections_.end()) {
@@ -805,6 +1216,10 @@ Status StorageEngine::save_index_snapshot(
   if (closed_) {
     return Status::failure(storage_error("storage engine is closed"));
   }
+  if (failed_) {
+    return Status::failure(
+        storage_error("storage engine requires restart after a write failure"));
+  }
   const auto iterator = collections_.find(std::string(collection));
   if (iterator == collections_.end()) {
     return Status::failure(
@@ -855,27 +1270,106 @@ Status StorageEngine::append_mutation(std::string_view collection, Mutation muta
   if (closed_) {
     return Status::failure(storage_error("storage engine is closed"));
   }
+  if (failed_) {
+    return Status::failure(
+        storage_error("storage engine requires restart after a write failure"));
+  }
   const auto iterator = collections_.find(std::string(collection));
   if (iterator == collections_.end()) {
     return Status::failure(
         {ErrorCode::kCollectionNotFound,
          "collection '" + std::string(collection) + "' was not found"});
   }
-  mutation.sequence = iterator->second.next_sequence;
+  CollectionState& state = iterator->second;
+  if (state.next_sequence ==
+          std::numeric_limits<std::uint64_t>::max() ||
+      state.next_lsn >=
+          std::numeric_limits<std::uint64_t>::max() - 1U) {
+    return Status::failure(
+        storage_error("WAL counters are exhausted"));
+  }
+  mutation.sequence = state.next_sequence;
   auto frame = encode_mutation_frame(mutation, iterator->second.config);
   if (!frame) {
     return Status::failure(frame.error());
   }
-  const auto append_status =
-      append_file(data_directory_ / iterator->first / kRecordsFilename, frame.value());
-  if (!append_status) {
-    return append_status;
+
+  const wal::LogRecordType wal_type =
+      mutation.type == MutationType::kInsert
+          ? wal::LogRecordType::kInsert
+          : wal::LogRecordType::kDelete;
+  auto wal_mutation = wal::encode_log_record({
+      .type = wal_type,
+      .lsn = state.next_lsn,
+      .transaction_id = mutation.sequence,
+      .mutation_sequence = mutation.sequence,
+      .payload = frame.value(),
+  });
+  if (!wal_mutation) {
+    return Status::failure(wal_mutation.error());
   }
-  ++iterator->second.next_sequence;
+  auto wal_commit = wal::encode_log_record({
+      .type = wal::LogRecordType::kCommit,
+      .lsn = state.next_lsn + 1U,
+      .transaction_id = mutation.sequence,
+      .mutation_sequence = mutation.sequence,
+      .payload = {},
+  });
+  if (!wal_commit) {
+    return Status::failure(wal_commit.error());
+  }
+  std::vector<std::byte> wal_transaction;
+  wal_transaction.reserve(wal_mutation.value().size() +
+                          wal_commit.value().size());
+  wal_transaction.insert(wal_transaction.end(),
+                         wal_mutation.value().begin(),
+                         wal_mutation.value().end());
+  wal_transaction.insert(wal_transaction.end(),
+                         wal_commit.value().begin(),
+                         wal_commit.value().end());
+
+  const auto directory = data_directory_ / iterator->first;
+  const auto wal_status = append_file(
+      directory / std::string(kWalFilename), wal_transaction);
+  if (!wal_status) {
+    failed_ = true;
+    allow_clean_close_ = false;
+    return wal_status;
+  }
+  const auto primary_status =
+      append_file(directory / kRecordsFilename, frame.value());
+  if (!primary_status) {
+    failed_ = true;
+    allow_clean_close_ = false;
+    return primary_status;
+  }
+  ++state.next_sequence;
+  state.next_lsn += 2U;
+  return Status::success();
+}
+
+Status StorageEngine::checkpoint_wal_locked(
+    std::string_view collection, CollectionState& state) {
+  if (state.next_lsn == std::numeric_limits<std::uint64_t>::max()) {
+    return Status::failure(storage_error("WAL LSN is exhausted"));
+  }
+  const auto checkpoint_status = publish_wal_checkpoint(
+      data_directory_ / std::string(collection),
+      state.next_sequence - 1U, state.next_lsn);
+  if (!checkpoint_status) {
+    failed_ = true;
+    allow_clean_close_ = false;
+    return checkpoint_status;
+  }
+  ++state.next_lsn;
   return Status::success();
 }
 
 Status StorageEngine::flush_locked() {
+  if (failed_) {
+    return Status::failure(
+        storage_error("storage engine requires restart after a write failure"));
+  }
   for (const auto& [name, state] : collections_) {
     static_cast<void>(state);
     auto file = open_file(data_directory_ / name / kRecordsFilename, O_RDONLY);
@@ -885,6 +1379,12 @@ Status StorageEngine::flush_locked() {
     const auto sync_status = sync_file(file.value().get());
     if (!sync_status) {
       return sync_status;
+    }
+  }
+  for (auto& [name, state] : collections_) {
+    const auto checkpoint_status = checkpoint_wal_locked(name, state);
+    if (!checkpoint_status) {
+      return checkpoint_status;
     }
   }
   return sync_directory(data_directory_);

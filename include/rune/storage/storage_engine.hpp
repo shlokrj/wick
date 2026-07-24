@@ -23,6 +23,8 @@ inline constexpr std::uint32_t kManifestFormatVersion = 1;
 inline constexpr std::string_view kIndexSnapshotFilename = "index.bin";
 inline constexpr std::string_view kIndexSnapshotTemporaryFilename =
     ".index.bin.tmp";
+inline constexpr std::string_view kWalFilename = "wal.log";
+inline constexpr std::string_view kWalTemporaryFilename = ".wal.log.tmp";
 
 struct LoadedCollection {
   CollectionConfig config;
@@ -70,6 +72,7 @@ class StorageEngine {
   struct CollectionState {
     CollectionConfig config;
     std::uint64_t next_sequence;
+    std::uint64_t next_lsn;
   };
 
   StorageEngine(std::filesystem::path data_directory, bool previous_shutdown_was_clean);
@@ -77,11 +80,14 @@ class StorageEngine {
   [[nodiscard]] Status initialize();
   [[nodiscard]] Result<std::vector<LoadedCollection>> scan_collections();
   [[nodiscard]] Status append_mutation(std::string_view collection, Mutation mutation);
+  [[nodiscard]] Status checkpoint_wal_locked(
+      std::string_view collection, CollectionState& state);
   [[nodiscard]] Status flush_locked();
 
   std::filesystem::path data_directory_;
   bool previous_shutdown_was_clean_;
   bool closed_{false};
+  bool failed_{false};
   bool allow_clean_close_{true};
   std::mutex mutex_;
   std::unordered_map<std::string, CollectionState> collections_;
