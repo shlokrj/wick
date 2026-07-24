@@ -58,6 +58,8 @@ int status_for_error(ErrorCode code) {
     case ErrorCode::kNonFiniteVector:
     case ErrorCode::kZeroNormVector:
     case ErrorCode::kInvalidTopK:
+    case ErrorCode::kInvalidMetadata:
+    case ErrorCode::kInvalidFilter:
       return httplib::StatusCode::UnprocessableContent_422;
     case ErrorCode::kStorageError:
     case ErrorCode::kCorruptionDetected:

@@ -26,6 +26,7 @@ add_library(
   STATIC
     src/common/checksum.cpp
     src/collection.cpp
+    src/metadata.cpp
     src/service/rune_service.cpp
     src/storage/serializer.cpp
     src/storage/storage_engine.cpp
@@ -73,6 +74,7 @@ if(BUILD_TESTING)
     tests/collection_test.cpp
     tests/checksum_test.cpp
     tests/distance_test.cpp
+    tests/metadata_test.cpp
     tests/service_test.cpp
     tests/storage/serializer_test.cpp
     tests/storage/storage_engine_test.cpp

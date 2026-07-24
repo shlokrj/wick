@@ -17,6 +17,8 @@ enum class ErrorCode {
   kInvalidTopK,
   kStorageError,
   kCorruptionDetected,
+  kInvalidMetadata,
+  kInvalidFilter,
   kInternalError,
 };
 
@@ -44,6 +46,10 @@ enum class ErrorCode {
       return "STORAGE_ERROR";
     case ErrorCode::kCorruptionDetected:
       return "CORRUPTION_DETECTED";
+    case ErrorCode::kInvalidMetadata:
+      return "INVALID_METADATA";
+    case ErrorCode::kInvalidFilter:
+      return "INVALID_FILTER";
     case ErrorCode::kInternalError:
       return "INTERNAL_ERROR";
   }
