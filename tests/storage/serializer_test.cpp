@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -44,11 +45,14 @@ TEST(StorageSerializerTest, RejectsMalformedRecordsHeader) {
 }
 
 TEST(StorageSerializerTest, RoundTripsInsertFrame) {
+  const auto created_at = std::chrono::system_clock::time_point{
+      std::chrono::milliseconds(1'700'000'000'123)};
   const Mutation mutation{
       .type = MutationType::kInsert,
       .external_id = "record-1",
       .vector = {1.0F, -2.0F, 3.5F},
       .sequence = 42,
+      .created_at = created_at,
   };
 
   const auto encoded = rune::storage::encode_mutation_frame(mutation, kConfig);
@@ -66,6 +70,7 @@ TEST(StorageSerializerTest, RoundTripsInsertFrame) {
   EXPECT_EQ(decoded.value().external_id, mutation.external_id);
   EXPECT_EQ(decoded.value().vector, mutation.vector);
   EXPECT_EQ(decoded.value().sequence, mutation.sequence);
+  EXPECT_EQ(decoded.value().created_at, created_at);
 }
 
 TEST(StorageSerializerTest, RoundTripsDeleteFrame) {

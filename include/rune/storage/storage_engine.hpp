@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
@@ -40,7 +41,9 @@ class StorageEngine {
   [[nodiscard]] Status create_collection(const CollectionConfig& config);
   [[nodiscard]] Status delete_collection(std::string_view name);
   [[nodiscard]] Status append_insert(std::string_view collection, const ExternalId& external_id,
-                                     std::span<const float> vector);
+                                     std::span<const float> vector,
+                                     std::chrono::system_clock::time_point created_at =
+                                         std::chrono::system_clock::now());
   [[nodiscard]] Status append_delete(std::string_view collection,
                                      const ExternalId& external_id);
 

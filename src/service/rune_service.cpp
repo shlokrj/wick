@@ -1,6 +1,7 @@
 #include "rune/service/rune_service.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <filesystem>
 #include <memory>
@@ -81,7 +82,8 @@ Status RuneService::replay_storage() {
     for (auto& mutation : loaded.mutations) {
       if (mutation.type == storage::MutationType::kInsert) {
         auto inserted =
-            collection->insert(std::move(mutation.external_id), mutation.vector);
+            collection->insert(std::move(mutation.external_id), mutation.vector,
+                               mutation.created_at);
         if (!inserted) {
           return Status::failure(
               replay_corruption(loaded.config.name, inserted.error()));
@@ -175,14 +177,19 @@ Result<InternalId> RuneService::insert(std::string_view collection, ExternalId e
   if (!validation) {
     return Result<InternalId>::failure(validation.error());
   }
+  const auto created_at = std::chrono::system_clock::time_point{
+      std::chrono::duration_cast<std::chrono::system_clock::duration>(
+          std::chrono::duration_cast<std::chrono::milliseconds>(
+              std::chrono::system_clock::now().time_since_epoch()))};
   if (storage_) {
     const auto storage_status =
-        storage_->append_insert(collection, external_id, vector);
+        storage_->append_insert(collection, external_id, vector, created_at);
     if (!storage_status) {
       return Result<InternalId>::failure(storage_status.error());
     }
   }
-  auto inserted = iterator->second->insert(std::move(external_id), vector);
+  auto inserted =
+      iterator->second->insert(std::move(external_id), vector, created_at);
   if (!inserted && storage_) {
     return Result<InternalId>::failure(
         {ErrorCode::kInternalError,

@@ -2,6 +2,7 @@
 
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -207,6 +208,7 @@ TEST(RuneServiceTest, SerializesConcurrentMutationsUntilFineGrainedLockingExists
 
 TEST(RuneServiceTest, RestoresPersistentCollectionsAndRecordLifecycle) {
   TempDataDirectory data_directory;
+  std::chrono::system_clock::time_point original_created_at;
   {
     auto opened = RuneService::open(data_directory.path());
     ASSERT_TRUE(opened);
@@ -219,6 +221,9 @@ TEST(RuneServiceTest, RestoresPersistentCollectionsAndRecordLifecycle) {
     constexpr std::array<float, 2> kSecond{3.0F, 4.0F};
     ASSERT_TRUE(opened.value()->insert("papers", "first", kFirst));
     ASSERT_TRUE(opened.value()->insert("papers", "second", kSecond));
+    const auto first = opened.value()->get_record("papers", "first");
+    ASSERT_TRUE(first);
+    original_created_at = first.value().created_at;
     ASSERT_TRUE(opened.value()->delete_record("papers", "second"));
     ASSERT_TRUE(opened.value()->flush());
     ASSERT_TRUE(opened.value()->close());
@@ -233,6 +238,7 @@ TEST(RuneServiceTest, RestoresPersistentCollectionsAndRecordLifecycle) {
   const auto collection = reopened.value()->get_collection("papers");
   ASSERT_TRUE(first);
   EXPECT_EQ(first.value().vector, (std::vector<float>{1.0F, 2.0F}));
+  EXPECT_EQ(first.value().created_at, original_created_at);
   ASSERT_FALSE(second);
   EXPECT_EQ(second.error().code, ErrorCode::kRecordNotFound);
   ASSERT_TRUE(collection);

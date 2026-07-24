@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -27,6 +28,7 @@ struct Mutation {
   ExternalId external_id;
   std::vector<float> vector;
   std::uint64_t sequence;
+  std::chrono::system_clock::time_point created_at{};
 };
 
 struct MutationFrameHeader {

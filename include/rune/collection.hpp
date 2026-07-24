@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <cstddef>
 #include <span>
 #include <string>
@@ -37,6 +38,9 @@ class Collection {
                                        std::span<const float> vector) const;
   [[nodiscard]] Result<InternalId> insert(ExternalId external_id,
                                           std::span<const float> vector);
+  [[nodiscard]] Result<InternalId> insert(
+      ExternalId external_id, std::span<const float> vector,
+      std::chrono::system_clock::time_point created_at);
   [[nodiscard]] Result<Record> get(std::string_view external_id) const;
   [[nodiscard]] Status remove(std::string_view external_id);
 

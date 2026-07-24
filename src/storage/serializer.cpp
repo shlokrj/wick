@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -27,6 +28,7 @@ constexpr std::array<std::byte, 8> kRecordsMagic{
 };
 constexpr std::array<std::byte, 4> kFrameMagic{
     std::byte{'R'}, std::byte{'E'}, std::byte{'C'}, std::byte{'D'}};
+constexpr std::int64_t kMaxCreatedAtUnixMillis = 8'000'000'000'000;
 
 static_assert(sizeof(float) == sizeof(std::uint32_t));
 static_assert(std::numeric_limits<float>::is_iec559);
@@ -94,10 +96,20 @@ Result<std::vector<std::byte>> encode_payload(const Mutation& mutation,
       return Result<std::vector<std::byte>>::failure(vector_status.error());
     }
     const auto dimensions = static_cast<std::uint32_t>(mutation.vector.size());
-    payload.reserve(8U + mutation.external_id.size() +
+    const auto created_at_millis =
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            mutation.created_at.time_since_epoch())
+            .count();
+    if (created_at_millis < 0 || created_at_millis > kMaxCreatedAtUnixMillis) {
+      return Result<std::vector<std::byte>>::failure(
+          {ErrorCode::kInvalidArgument,
+           "mutation creation timestamp is outside the supported range"});
+    }
+    payload.reserve(16U + mutation.external_id.size() +
                     mutation.vector.size() * sizeof(float));
     append_u32(payload, id_bytes);
     append_u32(payload, dimensions);
+    append_u64(payload, static_cast<std::uint64_t>(created_at_millis));
   } else if (mutation.type == MutationType::kDelete) {
     if (!mutation.vector.empty()) {
       return Result<std::vector<std::byte>>::failure(
@@ -241,7 +253,9 @@ Result<Mutation> decode_mutation_payload(const MutationFrameHeader& header,
   std::size_t id_offset = sizeof(std::uint32_t);
   std::size_t vector_offset = 0;
   if (header.type == MutationType::kInsert) {
-    if (payload.size() < 2U * sizeof(std::uint32_t)) {
+    constexpr std::size_t kInsertFixedBytes =
+        2U * sizeof(std::uint32_t) + sizeof(std::uint64_t);
+    if (payload.size() < kInsertFixedBytes) {
       return Result<Mutation>::failure(corruption("insert mutation payload is too short"));
     }
     const auto dimensions = read_u32(payload, sizeof(std::uint32_t));
@@ -249,7 +263,7 @@ Result<Mutation> decode_mutation_payload(const MutationFrameHeader& header,
       return Result<Mutation>::failure(
           corruption("insert mutation dimensions do not match the manifest"));
     }
-    id_offset = 2U * sizeof(std::uint32_t);
+    id_offset = kInsertFixedBytes;
     vector_offset = id_offset + id_bytes;
     const auto vector_bytes = static_cast<std::size_t>(dimensions) * sizeof(float);
     if (vector_offset > payload.size() || payload.size() - vector_offset != vector_bytes) {
@@ -270,7 +284,20 @@ Result<Mutation> decode_mutation_payload(const MutationFrameHeader& header,
   }
 
   std::vector<float> vector;
+  std::chrono::system_clock::time_point created_at{};
   if (header.type == MutationType::kInsert) {
+    const auto created_at_millis_raw =
+        read_u64(payload, 2U * sizeof(std::uint32_t));
+    if (created_at_millis_raw >
+        static_cast<std::uint64_t>(kMaxCreatedAtUnixMillis)) {
+      return Result<Mutation>::failure(
+          corruption("insert mutation creation timestamp is outside the supported range"));
+    }
+    const auto created_at_millis =
+        static_cast<std::int64_t>(created_at_millis_raw);
+    created_at = std::chrono::system_clock::time_point{
+        std::chrono::duration_cast<std::chrono::system_clock::duration>(
+            std::chrono::milliseconds(created_at_millis))};
     vector.reserve(config.dimensions);
     for (std::size_t index = 0; index < config.dimensions; ++index) {
       const auto bits = read_u32(payload, vector_offset + index * sizeof(float));
@@ -290,6 +317,7 @@ Result<Mutation> decode_mutation_payload(const MutationFrameHeader& header,
       .external_id = std::move(external_id),
       .vector = std::move(vector),
       .sequence = header.sequence,
+      .created_at = created_at,
   });
 }
 

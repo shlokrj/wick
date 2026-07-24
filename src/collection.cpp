@@ -127,6 +127,12 @@ Status Collection::validate_insert(std::string_view external_id,
 }
 
 Result<InternalId> Collection::insert(ExternalId external_id, std::span<const float> vector) {
+  return insert(std::move(external_id), vector, std::chrono::system_clock::now());
+}
+
+Result<InternalId> Collection::insert(
+    ExternalId external_id, std::span<const float> vector,
+    std::chrono::system_clock::time_point created_at) {
   const auto validation = validate_insert(external_id, vector);
   if (!validation) {
     return Result<InternalId>::failure(validation.error());
@@ -137,7 +143,7 @@ Result<InternalId> Collection::insert(ExternalId external_id, std::span<const fl
       .internal_id = internal_id,
       .external_id = std::move(external_id),
       .vector = std::vector<float>(vector.begin(), vector.end()),
-      .created_at = std::chrono::system_clock::now(),
+      .created_at = created_at,
   };
 
   records_.push_back(std::move(record));
