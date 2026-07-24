@@ -306,6 +306,77 @@ TEST_F(StorageEngineTest, RedoesCommittedInsertAndRemainsIdempotent) {
             recovered_primary_size);
 }
 
+TEST_F(StorageEngineTest, SkipsCommittedMutationAlreadyInPrimary) {
+  auto opened = rune::storage::StorageEngine::open(data_directory_);
+  ASSERT_TRUE(opened);
+  ASSERT_TRUE(opened.value()->create_collection(config()));
+  ASSERT_TRUE(opened.value()->close());
+  const auto checkpoint = read_checkpoint(wal_path());
+  const rune::storage::Mutation mutation{
+      .type = rune::storage::MutationType::kInsert,
+      .external_id = "already-applied",
+      .vector = {1.0F, 0.0F, 0.0F},
+      .sequence = 1,
+      .metadata = {},
+  };
+  const auto transaction =
+      encode_wal_transaction(mutation, config(), checkpoint.lsn + 1U);
+  append_binary_file(wal_path(), transaction.mutation);
+  append_binary_file(wal_path(), transaction.commit);
+  auto primary =
+      rune::storage::encode_mutation_frame(mutation, config());
+  ASSERT_TRUE(primary);
+  append_binary_file(records_path(), primary.value());
+  const auto primary_size = std::filesystem::file_size(records_path());
+
+  auto recovered = rune::storage::StorageEngine::open(data_directory_);
+
+  ASSERT_TRUE(recovered);
+  ASSERT_EQ(recovered.value()
+                ->take_loaded_collections()
+                .at(0)
+                .mutations.size(),
+            1U);
+  EXPECT_EQ(std::filesystem::file_size(records_path()), primary_size);
+}
+
+TEST_F(StorageEngineTest, RejectsPrimaryMutationThatDiffersFromWal) {
+  auto opened = rune::storage::StorageEngine::open(data_directory_);
+  ASSERT_TRUE(opened);
+  ASSERT_TRUE(opened.value()->create_collection(config()));
+  ASSERT_TRUE(opened.value()->close());
+  const auto checkpoint = read_checkpoint(wal_path());
+  const rune::storage::Mutation logged{
+      .type = rune::storage::MutationType::kInsert,
+      .external_id = "logged",
+      .vector = {1.0F, 0.0F, 0.0F},
+      .sequence = 1,
+      .metadata = {},
+  };
+  const rune::storage::Mutation primary_mutation{
+      .type = rune::storage::MutationType::kInsert,
+      .external_id = "different",
+      .vector = {0.0F, 1.0F, 0.0F},
+      .sequence = 1,
+      .metadata = {},
+  };
+  const auto transaction =
+      encode_wal_transaction(logged, config(), checkpoint.lsn + 1U);
+  append_binary_file(wal_path(), transaction.mutation);
+  append_binary_file(wal_path(), transaction.commit);
+  auto primary =
+      rune::storage::encode_mutation_frame(primary_mutation, config());
+  ASSERT_TRUE(primary);
+  append_binary_file(records_path(), primary.value());
+
+  const auto recovered =
+      rune::storage::StorageEngine::open(data_directory_);
+
+  ASSERT_FALSE(recovered);
+  EXPECT_EQ(recovered.error().code,
+            rune::ErrorCode::kCorruptionDetected);
+}
+
 TEST_F(StorageEngineTest, IgnoresAndRemovesUncommittedMutation) {
   auto opened = rune::storage::StorageEngine::open(data_directory_);
   ASSERT_TRUE(opened);
