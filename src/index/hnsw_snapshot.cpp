@@ -62,9 +62,11 @@ bool read_u16(std::span<const std::byte> bytes, std::size_t& offset,
   }
   value = 0;
   for (std::size_t index = 0; index < sizeof(value); ++index) {
-    value |= static_cast<std::uint16_t>(
-                 std::to_integer<std::uint8_t>(bytes[offset + index]))
-             << (index * 8U);
+    value = static_cast<std::uint16_t>(
+        value |
+        (static_cast<std::uint32_t>(
+             std::to_integer<std::uint8_t>(bytes[offset + index]))
+         << (index * 8U)));
   }
   offset += sizeof(value);
   return true;
