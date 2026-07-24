@@ -161,6 +161,10 @@ Result<MetadataScalar> decode_metadata_scalar(const Json& value) {
 }
 
 Result<Metadata> decode_metadata_json(std::span<const std::byte> bytes) {
+  if (bytes.empty()) {
+    return Result<Metadata>::failure(
+        corruption("record metadata JSON is empty"));
+  }
   const std::string text(reinterpret_cast<const char*>(bytes.data()),
                          bytes.size());
   Json object = Json::parse(text, nullptr, false);

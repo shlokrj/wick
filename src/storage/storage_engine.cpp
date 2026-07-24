@@ -251,6 +251,10 @@ Result<CollectionConfig> read_manifest(const std::filesystem::path& directory,
   if (!contents) {
     return Result<CollectionConfig>::failure(contents.error());
   }
+  if (contents.value().empty()) {
+    return Result<CollectionConfig>::failure(
+        corruption("collection manifest is empty"));
+  }
   const std::string text(reinterpret_cast<const char*>(contents.value().data()),
                          contents.value().size());
   Json manifest = Json::parse(text, nullptr, false);
