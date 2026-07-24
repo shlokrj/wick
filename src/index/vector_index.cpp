@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "rune/error.hpp"
+#include "rune/index/hnsw_index.hpp"
 #include "rune/index/index_config.hpp"
 #include "rune/metadata.hpp"
 #include "rune/record.hpp"
@@ -154,8 +155,8 @@ Result<std::unique_ptr<VectorIndex>> create_vector_index(
     return Result<std::unique_ptr<VectorIndex>>::success(
         std::make_unique<ExactIndex>(metric));
   }
-  return Result<std::unique_ptr<VectorIndex>>::failure(
-      {ErrorCode::kInternalError, "HNSW index is not constructed yet"});
+  return Result<std::unique_ptr<VectorIndex>>::success(
+      std::make_unique<HnswIndex>(config.hnsw, metric));
 }
 
 }  // namespace rune::index
