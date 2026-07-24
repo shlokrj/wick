@@ -24,6 +24,7 @@ rune_fetch_runtime_dependencies()
 add_library(
   rune_core
   STATIC
+    src/common/checksum.cpp
     src/collection.cpp
     src/service/rune_service.cpp
     src/vector/distance.cpp
@@ -67,6 +68,7 @@ if(BUILD_TESTING)
   add_executable(
     rune_tests
     tests/collection_test.cpp
+    tests/checksum_test.cpp
     tests/distance_test.cpp
     tests/service_test.cpp
     tests/validation_test.cpp
