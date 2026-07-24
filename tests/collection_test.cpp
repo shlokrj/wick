@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <string>
 #include <utility>
@@ -9,6 +10,7 @@
 
 #include "rune/collection.hpp"
 #include "rune/error.hpp"
+#include "rune/metadata.hpp"
 #include "rune/vector/distance.hpp"
 
 namespace {
@@ -58,9 +60,14 @@ TEST(CollectionTest, InsertsAndRetrievesRecordSnapshot) {
   ASSERT_TRUE(created);
   auto collection = std::move(created).value();
   std::array<float, 3> values{1.0F, 2.0F, 3.0F};
+  rune::Metadata metadata{
+      {"field", std::string("biology")},
+      {"year", std::int64_t{2026}},
+  };
 
-  const auto inserted = collection.insert("paper-001", values);
+  const auto inserted = collection.insert("paper-001", values, metadata);
   values[0] = 99.0F;
+  metadata["year"] = std::int64_t{1999};
   const auto retrieved = collection.get("paper-001");
 
   ASSERT_TRUE(inserted);
@@ -69,9 +76,28 @@ TEST(CollectionTest, InsertsAndRetrievesRecordSnapshot) {
   EXPECT_EQ(retrieved.value().internal_id, inserted.value());
   EXPECT_EQ(retrieved.value().external_id, "paper-001");
   EXPECT_EQ(retrieved.value().vector, (std::vector<float>{1.0F, 2.0F, 3.0F}));
+  EXPECT_EQ(std::get<std::int64_t>(retrieved.value().metadata.at("year")), 2026);
   EXPECT_FALSE(retrieved.value().deleted);
   EXPECT_EQ(collection.active_size(), 1U);
   EXPECT_EQ(collection.allocated_size(), 1U);
+}
+
+TEST(CollectionTest, RejectsInvalidMetadataWithoutMutation) {
+  auto created = Collection::create(
+      CollectionConfig{.name = "papers", .dimensions = 2,
+                       .metric = DistanceMetric::kEuclidean});
+  ASSERT_TRUE(created);
+  auto collection = std::move(created).value();
+  constexpr std::array<float, 2> kValues{1.0F, 2.0F};
+  const rune::Metadata invalid{
+      {"score", std::numeric_limits<double>::quiet_NaN()}};
+
+  const auto inserted = collection.insert("paper-001", kValues, invalid);
+
+  ASSERT_FALSE(inserted);
+  EXPECT_EQ(inserted.error().code, ErrorCode::kInvalidMetadata);
+  EXPECT_EQ(collection.active_size(), 0U);
+  EXPECT_EQ(collection.allocated_size(), 0U);
 }
 
 TEST(CollectionTest, RejectsInvalidRecordIdsWithoutMutation) {
@@ -247,6 +273,57 @@ TEST(CollectionTest, SearchValidatesTopKAndQuery) {
   ASSERT_FALSE(wrong_dimensions);
   EXPECT_EQ(zero_top_k.error().code, ErrorCode::kInvalidTopK);
   EXPECT_EQ(wrong_dimensions.error().code, ErrorCode::kDimensionMismatch);
+}
+
+TEST(CollectionTest, ExactSearchFiltersBeforeRankingCandidates) {
+  auto created = Collection::create(
+      CollectionConfig{.name = "papers", .dimensions = 1,
+                       .metric = DistanceMetric::kEuclidean});
+  ASSERT_TRUE(created);
+  auto collection = std::move(created).value();
+  constexpr std::array<float, 1> kClosest{0.0F};
+  constexpr std::array<float, 1> kEligible{1.0F};
+  constexpr std::array<float, 1> kQuery{0.0F};
+  ASSERT_TRUE(collection.insert(
+      "physics", kClosest,
+      rune::Metadata{{"field", std::string("physics")},
+                     {"year", std::int64_t{2026}}}));
+  ASSERT_TRUE(collection.insert(
+      "biology", kEligible,
+      rune::Metadata{{"field", std::string("biology")},
+                     {"year", std::int64_t{2025}}}));
+  const auto filter = rune::FilterExpression::all({
+      rune::FilterExpression::comparison(
+          {.field = "field",
+           .operation = rune::FilterOperator::kEqual,
+           .value = std::string("biology")}),
+      rune::FilterExpression::comparison(
+          {.field = "year",
+           .operation = rune::FilterOperator::kGreaterThanOrEqual,
+           .value = std::int64_t{2024}}),
+  });
+
+  const auto searched = collection.search(kQuery, 1, &filter);
+
+  ASSERT_TRUE(searched);
+  ASSERT_EQ(searched.value().size(), 1U);
+  EXPECT_EQ(searched.value()[0].external_id, "biology");
+  EXPECT_DOUBLE_EQ(searched.value()[0].distance, 1.0);
+}
+
+TEST(CollectionTest, RejectsInvalidFilterBeforeSearch) {
+  auto created = Collection::create(
+      CollectionConfig{.name = "papers", .dimensions = 1,
+                       .metric = DistanceMetric::kEuclidean});
+  ASSERT_TRUE(created);
+  const auto collection = std::move(created).value();
+  constexpr std::array<float, 1> kQuery{0.0F};
+  const auto invalid = rune::FilterExpression::all({});
+
+  const auto searched = collection.search(kQuery, 1, &invalid);
+
+  ASSERT_FALSE(searched);
+  EXPECT_EQ(searched.error().code, ErrorCode::kInvalidFilter);
 }
 
 TEST(CollectionTest, HandlesOneHundredThousandRecords) {

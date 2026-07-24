@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "rune/collection.hpp"
+#include "rune/metadata.hpp"
 #include "rune/record.hpp"
 #include "rune/result.hpp"
 #include "rune/types.hpp"
@@ -53,14 +54,17 @@ class RuneService {
   [[nodiscard]] Status delete_collection(std::string_view name);
 
   [[nodiscard]] Result<InternalId> insert(std::string_view collection, ExternalId external_id,
-                                          std::span<const float> vector);
+                                          std::span<const float> vector,
+                                          Metadata metadata = {});
   [[nodiscard]] Result<Record> get_record(std::string_view collection,
                                           std::string_view external_id) const;
   [[nodiscard]] Status delete_record(std::string_view collection,
                                      std::string_view external_id);
   [[nodiscard]] Result<std::vector<SearchResult>> search(std::string_view collection,
                                                           std::span<const float> query,
-                                                          std::size_t top_k) const;
+                                                          std::size_t top_k,
+                                                          const FilterExpression* filter =
+                                                              nullptr) const;
 
   [[nodiscard]] DatabaseStatus status() const;
   [[nodiscard]] Status flush();

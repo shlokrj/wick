@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "rune/record.hpp"
+#include "rune/metadata.hpp"
 #include "rune/result.hpp"
 #include "rune/vector/distance.hpp"
 
@@ -35,17 +36,20 @@ class Collection {
   ~Collection() = default;
 
   [[nodiscard]] Status validate_insert(std::string_view external_id,
-                                       std::span<const float> vector) const;
-  [[nodiscard]] Result<InternalId> insert(ExternalId external_id,
-                                          std::span<const float> vector);
+                                       std::span<const float> vector,
+                                       const Metadata& metadata = {}) const;
   [[nodiscard]] Result<InternalId> insert(
       ExternalId external_id, std::span<const float> vector,
-      std::chrono::system_clock::time_point created_at);
+      Metadata metadata = {},
+      std::chrono::system_clock::time_point created_at =
+          std::chrono::system_clock::now());
   [[nodiscard]] Result<Record> get(std::string_view external_id) const;
   [[nodiscard]] Status remove(std::string_view external_id);
 
   [[nodiscard]] Result<std::vector<SearchResult>> search(std::span<const float> query,
-                                                          std::size_t top_k) const;
+                                                          std::size_t top_k,
+                                                          const FilterExpression* filter =
+                                                              nullptr) const;
 
   [[nodiscard]] const CollectionConfig& config() const noexcept { return config_; }
   [[nodiscard]] std::size_t active_size() const noexcept { return active_size_; }

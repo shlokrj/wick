@@ -14,6 +14,7 @@
 
 #include "rune/collection.hpp"
 #include "rune/error.hpp"
+#include "rune/metadata.hpp"
 #include "rune/service/rune_service.hpp"
 #include "rune/storage/storage_engine.hpp"
 #include "rune/vector/distance.hpp"
@@ -149,6 +150,37 @@ TEST(RuneServiceTest, CoordinatesRecordLifecycleAndCollectionStatistics) {
   ASSERT_TRUE(inspected);
   EXPECT_EQ(inspected.value().active_records, 1U);
   EXPECT_EQ(inspected.value().allocated_records, 2U);
+}
+
+TEST(RuneServiceTest, CoordinatesMetadataInsertionAndFilteredSearch) {
+  RuneService service;
+  ASSERT_TRUE(service.create_collection(
+      {.name = "papers", .dimensions = 1,
+       .metric = DistanceMetric::kEuclidean}));
+  constexpr std::array<float, 1> kBiology{1.0F};
+  constexpr std::array<float, 1> kPhysics{0.0F};
+  constexpr std::array<float, 1> kQuery{0.0F};
+  ASSERT_TRUE(service.insert(
+      "papers", "biology", kBiology,
+      rune::Metadata{{"field", std::string("biology")}}));
+  ASSERT_TRUE(service.insert(
+      "papers", "physics", kPhysics,
+      rune::Metadata{{"field", std::string("physics")}}));
+  const auto filter = rune::FilterExpression::comparison({
+      .field = "field",
+      .operation = rune::FilterOperator::kEqual,
+      .value = std::string("biology"),
+  });
+
+  const auto searched = service.search("papers", kQuery, 1, &filter);
+  const auto retrieved = service.get_record("papers", "biology");
+
+  ASSERT_TRUE(searched);
+  ASSERT_EQ(searched.value().size(), 1U);
+  EXPECT_EQ(searched.value()[0].external_id, "biology");
+  ASSERT_TRUE(retrieved);
+  EXPECT_EQ(std::get<std::string>(retrieved.value().metadata.at("field")),
+            "biology");
 }
 
 TEST(RuneServiceTest, AggregatesStatusAndDeletesCollections) {

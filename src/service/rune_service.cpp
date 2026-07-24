@@ -14,6 +14,7 @@
 
 #include "rune/collection.hpp"
 #include "rune/error.hpp"
+#include "rune/metadata.hpp"
 #include "rune/record.hpp"
 #include "rune/result.hpp"
 #include "rune/storage/serializer.hpp"
@@ -83,7 +84,7 @@ Status RuneService::replay_storage() {
       if (mutation.type == storage::MutationType::kInsert) {
         auto inserted =
             collection->insert(std::move(mutation.external_id), mutation.vector,
-                               mutation.created_at);
+                               {}, mutation.created_at);
         if (!inserted) {
           return Status::failure(
               replay_corruption(loaded.config.name, inserted.error()));
@@ -167,13 +168,15 @@ Status RuneService::delete_collection(std::string_view name) {
 }
 
 Result<InternalId> RuneService::insert(std::string_view collection, ExternalId external_id,
-                                       std::span<const float> vector) {
+                                       std::span<const float> vector,
+                                       Metadata metadata) {
   std::scoped_lock lock(mutex_);
   const auto iterator = collections_.find(std::string(collection));
   if (iterator == collections_.end()) {
     return Result<InternalId>::failure(collection_not_found(collection));
   }
-  const auto validation = iterator->second->validate_insert(external_id, vector);
+  const auto validation =
+      iterator->second->validate_insert(external_id, vector, metadata);
   if (!validation) {
     return Result<InternalId>::failure(validation.error());
   }
@@ -189,7 +192,8 @@ Result<InternalId> RuneService::insert(std::string_view collection, ExternalId e
     }
   }
   auto inserted =
-      iterator->second->insert(std::move(external_id), vector, created_at);
+      iterator->second->insert(std::move(external_id), vector,
+                               std::move(metadata), created_at);
   if (!inserted && storage_) {
     return Result<InternalId>::failure(
         {ErrorCode::kInternalError,
@@ -236,13 +240,14 @@ Status RuneService::delete_record(std::string_view collection,
 
 Result<std::vector<SearchResult>> RuneService::search(std::string_view collection,
                                                       std::span<const float> query,
-                                                      std::size_t top_k) const {
+                                                      std::size_t top_k,
+                                                      const FilterExpression* filter) const {
   std::scoped_lock lock(mutex_);
   const auto iterator = collections_.find(std::string(collection));
   if (iterator == collections_.end()) {
     return Result<std::vector<SearchResult>>::failure(collection_not_found(collection));
   }
-  return iterator->second->search(query, top_k);
+  return iterator->second->search(query, top_k, filter);
 }
 
 DatabaseStatus RuneService::status() const {

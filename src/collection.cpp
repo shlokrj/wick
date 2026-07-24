@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "rune/error.hpp"
+#include "rune/metadata.hpp"
 #include "rune/record.hpp"
 #include "rune/result.hpp"
 #include "rune/types.hpp"
@@ -105,7 +106,8 @@ Result<Collection> Collection::create(CollectionConfig config) {
 Collection::Collection(CollectionConfig config) : config_(std::move(config)) {}
 
 Status Collection::validate_insert(std::string_view external_id,
-                                   std::span<const float> vector) const {
+                                   std::span<const float> vector,
+                                   const Metadata& metadata) const {
   const auto id_status = validate_external_id(external_id);
   if (!id_status) {
     return id_status;
@@ -123,17 +125,19 @@ Status Collection::validate_insert(std::string_view external_id,
     return vector_status;
   }
 
-  return Status::success();
-}
+  const auto metadata_status = validate_metadata(metadata);
+  if (!metadata_status) {
+    return metadata_status;
+  }
 
-Result<InternalId> Collection::insert(ExternalId external_id, std::span<const float> vector) {
-  return insert(std::move(external_id), vector, std::chrono::system_clock::now());
+  return Status::success();
 }
 
 Result<InternalId> Collection::insert(
     ExternalId external_id, std::span<const float> vector,
+    Metadata metadata,
     std::chrono::system_clock::time_point created_at) {
-  const auto validation = validate_insert(external_id, vector);
+  const auto validation = validate_insert(external_id, vector, metadata);
   if (!validation) {
     return Result<InternalId>::failure(validation.error());
   }
@@ -143,6 +147,7 @@ Result<InternalId> Collection::insert(
       .internal_id = internal_id,
       .external_id = std::move(external_id),
       .vector = std::vector<float>(vector.begin(), vector.end()),
+      .metadata = std::move(metadata),
       .created_at = created_at,
   };
 
@@ -201,7 +206,8 @@ Status Collection::remove(std::string_view external_id) {
 }
 
 Result<std::vector<SearchResult>> Collection::search(std::span<const float> query,
-                                                     std::size_t top_k) const {
+                                                     std::size_t top_k,
+                                                     const FilterExpression* filter) const {
   if (top_k == 0) {
     return Result<std::vector<SearchResult>>::failure(
         {ErrorCode::kInvalidTopK, "top_k must be greater than zero"});
@@ -212,10 +218,17 @@ Result<std::vector<SearchResult>> Collection::search(std::span<const float> quer
   if (!query_status) {
     return Result<std::vector<SearchResult>>::failure(query_status.error());
   }
+  if (filter != nullptr) {
+    const auto filter_status = validate_filter(*filter);
+    if (!filter_status) {
+      return Result<std::vector<SearchResult>>::failure(filter_status.error());
+    }
+  }
 
   std::priority_queue<SearchResult, std::vector<SearchResult>, BetterResult> best_results;
   for (const Record& record : records_) {
-    if (record.deleted) {
+    if (record.deleted ||
+        (filter != nullptr && !matches_filter(record.metadata, *filter))) {
       continue;
     }
 
