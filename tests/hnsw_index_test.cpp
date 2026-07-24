@@ -315,4 +315,111 @@ TEST(HnswIndexTest, RecallAtTenExceedsDeterministicTarget) {
   EXPECT_GE(recall, 0.90);
 }
 
+TEST(HnswSnapshotTest, RoundTripsGraphAndContinuesDeterministicLevels) {
+  const HnswConfig config{
+      .m = 8,
+      .ef_construction = 64,
+      .ef_search = 24,
+      .seed = 8'080,
+  };
+  HnswIndex original(config, DistanceMetric::kEuclidean);
+  std::vector<Record> records;
+  for (std::uint64_t id = 0; id < 100; ++id) {
+    records.push_back(make_record(
+        id, {static_cast<float>(id % 13U), static_cast<float>(id / 13U)}));
+    ASSERT_TRUE(original.insert(InternalId{id}, records));
+  }
+  ASSERT_TRUE(original.remove(InternalId{47}));
+  records[47].deleted = true;
+
+  auto snapshot = original.serialize(101);
+  ASSERT_TRUE(snapshot);
+  auto restored = HnswIndex::restore(snapshot.value(), config,
+                                     DistanceMetric::kEuclidean, records, 101);
+  ASSERT_TRUE(restored);
+  EXPECT_EQ(restored.value()->entry_point(), original.entry_point());
+  EXPECT_EQ(restored.value()->max_level(), original.max_level());
+  for (std::uint64_t id = 0; id < records.size(); ++id) {
+    const InternalId internal_id{id};
+    EXPECT_EQ(restored.value()->node_level(internal_id),
+              original.node_level(internal_id));
+    EXPECT_EQ(restored.value()->is_deleted(internal_id),
+              original.is_deleted(internal_id));
+    ASSERT_TRUE(original.node_level(internal_id).has_value());
+    for (std::size_t level = 0;
+         level <= *original.node_level(internal_id); ++level) {
+      const auto expected = original.neighbors(internal_id, level);
+      const auto actual = restored.value()->neighbors(internal_id, level);
+      EXPECT_EQ(std::vector<InternalId>(actual.begin(), actual.end()),
+                std::vector<InternalId>(expected.begin(), expected.end()));
+    }
+  }
+
+  records.push_back(make_record(100, {2.5F, 9.0F}));
+  ASSERT_TRUE(original.insert(InternalId{100}, records));
+  ASSERT_TRUE(restored.value()->insert(InternalId{100}, records));
+  EXPECT_EQ(restored.value()->node_level(InternalId{100}),
+            original.node_level(InternalId{100}));
+  const auto expected_neighbors = original.neighbors(InternalId{100}, 0);
+  const auto actual_neighbors =
+      restored.value()->neighbors(InternalId{100}, 0);
+  EXPECT_EQ(std::vector<InternalId>(actual_neighbors.begin(),
+                                    actual_neighbors.end()),
+            std::vector<InternalId>(expected_neighbors.begin(),
+                                    expected_neighbors.end()));
+}
+
+TEST(HnswSnapshotTest, RejectsCorruptionStalenessAndRecordMismatch) {
+  const HnswConfig config{
+      .m = 4,
+      .ef_construction = 32,
+      .ef_search = 16,
+      .seed = 99,
+  };
+  HnswIndex index(config, DistanceMetric::kEuclidean);
+  std::vector<Record> records;
+  for (std::uint64_t id = 0; id < 8; ++id) {
+    records.push_back(make_record(
+        id, {static_cast<float>(id), static_cast<float>(id % 2U)}));
+    ASSERT_TRUE(index.insert(InternalId{id}, records));
+  }
+  auto snapshot = index.serialize(8);
+  ASSERT_TRUE(snapshot);
+
+  auto corrupted = snapshot.value();
+  corrupted.back() ^= std::byte{0x01};
+  const auto corrupt_result = HnswIndex::restore(
+      corrupted, config, DistanceMetric::kEuclidean, records, 8);
+  const auto stale_result = HnswIndex::restore(
+      snapshot.value(), config, DistanceMetric::kEuclidean, records, 9);
+  const auto truncated_result = HnswIndex::restore(
+      std::span(snapshot.value()).first(snapshot.value().size() - 1U), config,
+      DistanceMetric::kEuclidean, records, 8);
+  records[3].deleted = true;
+  const auto tombstone_result = HnswIndex::restore(
+      snapshot.value(), config, DistanceMetric::kEuclidean, records, 8);
+
+  for (const auto* result :
+       {&corrupt_result, &stale_result, &truncated_result,
+        &tombstone_result}) {
+    ASSERT_FALSE(*result);
+    EXPECT_EQ(result->error().code, rune::ErrorCode::kCorruptionDetected);
+  }
+}
+
+TEST(HnswSnapshotTest, RoundTripsAnEmptyGraph) {
+  const HnswConfig config;
+  HnswIndex index(config, DistanceMetric::kEuclidean);
+
+  auto snapshot = index.serialize(0);
+  ASSERT_TRUE(snapshot);
+  const std::vector<Record> records;
+  auto restored = HnswIndex::restore(snapshot.value(), config,
+                                     DistanceMetric::kEuclidean, records, 0);
+
+  ASSERT_TRUE(restored);
+  EXPECT_EQ(restored.value()->size(), 0U);
+  EXPECT_FALSE(restored.value()->entry_point().has_value());
+}
+
 }  // namespace
