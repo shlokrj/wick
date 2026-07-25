@@ -1,0 +1,164 @@
+[
+  {
+    "id": "fish-pose-biomass-2024",
+    "title": "Pose-Aware Biomass Estimation for Free-Swimming Fish",
+    "abstract": "Image-based fish weight estimation is biased when an animal bends, turns away from the camera, or changes its distance from the lens. We align body landmarks to a canonical side profile before estimating length and mass. The pose-aware pipeline reduces error across yaw and body-curvature conditions in aquaculture tanks.",
+    "authors": ["Mira Chen", "Tomas Vale"],
+    "year": 2024,
+    "field": "Aquaculture vision",
+    "source": "Rune demo proceedings"
+  },
+  {
+    "id": "stereo-fish-morphometrics-2023",
+    "title": "Stereo Morphometrics Under Variable Fish Orientation",
+    "abstract": "A two-camera system reconstructs fish length, girth, and body depth without removing animals from water. The study measures how roll, pitch, and partial occlusion affect three-dimensional morphometric accuracy and derives confidence intervals for downstream biomass models.",
+    "authors": ["Amara Okafor", "Jon Bell"],
+    "year": 2023,
+    "field": "Aquaculture vision",
+    "source": "Marine imaging notes"
+  },
+  {
+    "id": "silhouette-weight-2022",
+    "title": "Correcting Silhouette Distortion in Monocular Fish Weight Models",
+    "abstract": "Monocular size estimates often assume a lateral fish silhouette. We predict viewing angle from fin and eye keypoints, then correct apparent body area before weight regression. Orientation correction improves estimates for diagonal trajectories while preserving fast inference on farm cameras.",
+    "authors": ["Leila Hart", "Kenji Sato"],
+    "year": 2022,
+    "field": "Aquaculture vision",
+    "source": "Applied ecology archive"
+  },
+  {
+    "id": "schooling-occlusion-2025",
+    "title": "Occlusion-Robust Mass Tracking in Schooling Fish",
+    "abstract": "Overlapping animals make continuous biomass monitoring difficult in crowded pens. A temporal instance-segmentation model links partial silhouettes across frames and reports uncertainty when body landmarks remain hidden. The method emphasizes density and occlusion rather than camera viewpoint correction.",
+    "authors": ["Nadia Ruiz", "Peter Holm"],
+    "year": 2025,
+    "field": "Aquaculture vision",
+    "source": "Rune demo proceedings"
+  },
+  {
+    "id": "underwater-calibration-2021",
+    "title": "Self-Calibrating Cameras for Underwater Length Measurement",
+    "abstract": "Refraction and shifting camera housings introduce scale error in underwater measurements. Static tank features provide continuous calibration targets, allowing a monocular system to recover metric fish length after maintenance or camera movement.",
+    "authors": ["Sara Iqbal", "Louis Grant"],
+    "year": 2021,
+    "field": "Aquaculture vision",
+    "source": "Marine imaging notes"
+  },
+  {
+    "id": "salmon-stress-motion-2024",
+    "title": "Motion Signatures for Contact-Free Salmon Stress Assessment",
+    "abstract": "Tail-beat frequency, schooling cohesion, and abrupt depth changes are combined to detect stress events in salmon pens. The work focuses on behavioral time series and water conditions rather than estimating individual body size.",
+    "authors": ["Eli Navarro", "Freya Lund"],
+    "year": 2024,
+    "field": "Aquaculture behavior",
+    "source": "Applied ecology archive"
+  },
+  {
+    "id": "reef-fish-counting-2020",
+    "title": "Domain Adaptation for Reef Fish Counting",
+    "abstract": "Synthetic underwater scenes and color augmentation improve fish-count transfer between reef survey sites. The model estimates population counts from stationary camera footage despite turbidity and habitat differences.",
+    "authors": ["Noor Patel", "Gabriel Moss"],
+    "year": 2020,
+    "field": "Marine ecology",
+    "source": "Coastal methods journal"
+  },
+  {
+    "id": "whale-fluke-reid-2023",
+    "title": "Long-Term Whale Reidentification from Fluke Markings",
+    "abstract": "A metric-learning model matches whale fluke photographs across seasons and cameras. Local scar and pigmentation descriptors improve identity retrieval when image quality and viewpoint vary.",
+    "authors": ["Iris Moore", "Mateo Silva"],
+    "year": 2023,
+    "field": "Marine ecology",
+    "source": "Coastal methods journal"
+  },
+  {
+    "id": "bird-flight-pose-2022",
+    "title": "Three-Dimensional Pose Recovery for Birds in Wind Tunnels",
+    "abstract": "Synchronized cameras reconstruct wing joints and body orientation throughout controlled flight. The recovered pose supports aerodynamic analysis of banking, flapping, and rapid turns rather than body-mass prediction.",
+    "authors": ["Anika Bose", "Will Ford"],
+    "year": 2022,
+    "field": "Animal biomechanics",
+    "source": "Comparative motion reports"
+  },
+  {
+    "id": "cattle-depth-weight-2025",
+    "title": "Depth-Based Cattle Weight Estimation in Farm Corridors",
+    "abstract": "Overhead depth cameras estimate cattle volume while animals walk through a narrow corridor. A skeletal alignment stage compensates for head position and walking posture before a body-volume model predicts live weight.",
+    "authors": ["Rosa King", "Dae Kim"],
+    "year": 2025,
+    "field": "Precision livestock",
+    "source": "Rune demo proceedings"
+  },
+  {
+    "id": "robot-grasp-pose-2024",
+    "title": "Viewpoint-Invariant Pose Features for Robotic Grasping",
+    "abstract": "A warehouse robot learns object representations that remain stable across camera angles. Pose-normalized depth features improve grasp selection for partially observed packages and tools.",
+    "authors": ["Owen Price", "Yuki Tan"],
+    "year": 2024,
+    "field": "Robotics",
+    "source": "Embodied systems workshop"
+  },
+  {
+    "id": "satellite-crop-yield-2021",
+    "title": "Multispectral Crop Yield Forecasting Across Growing Seasons",
+    "abstract": "Satellite vegetation indices and weather histories predict regional crop yields. A temporal attention model adapts to planting dates and missing cloud-covered observations.",
+    "authors": ["Priya Nair", "Anton Weber"],
+    "year": 2021,
+    "field": "Remote sensing",
+    "source": "Earth data letters"
+  },
+  {
+    "id": "retina-screening-2023",
+    "title": "Uncertainty-Aware Retinal Screening from Fundus Images",
+    "abstract": "An image classifier flags diabetic retinopathy and defers uncertain cases for clinical review. Calibration remains reliable across cameras through color normalization and ensemble disagreement.",
+    "authors": ["Hana Lee", "Marc Dubois"],
+    "year": 2023,
+    "field": "Medical imaging",
+    "source": "Clinical AI notes"
+  },
+  {
+    "id": "protein-retrieval-2025",
+    "title": "Embedding Protein Structure Fragments for Functional Retrieval",
+    "abstract": "Geometric embeddings retrieve protein fragments with similar local folds from a large structural library. The representation supports functional annotation when sequence identity is low.",
+    "authors": ["Theo Martin", "Asha Menon"],
+    "year": 2025,
+    "field": "Computational biology",
+    "source": "Molecular systems preprints"
+  },
+  {
+    "id": "vector-index-memory-2024",
+    "title": "Memory-Bounded Graph Indexes for Streaming Vector Search",
+    "abstract": "A layered proximity graph admits and evicts embedding records under a fixed memory budget. Experiments compare recall, search latency, and write amplification as the collection changes.",
+    "authors": ["Cleo Park", "Samir Das"],
+    "year": 2024,
+    "field": "Database systems",
+    "source": "Systems research exchange"
+  },
+  {
+    "id": "wal-recovery-2022",
+    "title": "Deterministic Recovery Testing for Embedded Databases",
+    "abstract": "A fault-injection harness interrupts storage engines at write and synchronization boundaries. Replay invariants detect torn state, lost acknowledgements, and incorrect checkpoint ordering.",
+    "authors": ["June Adler", "Basil Reed"],
+    "year": 2022,
+    "field": "Database systems",
+    "source": "Systems research exchange"
+  },
+  {
+    "id": "urban-noise-map-2020",
+    "title": "Sparse Sensor Fusion for Neighborhood Noise Maps",
+    "abstract": "Mobile and stationary microphones are combined to estimate street-level noise throughout a city. Spatial regularization fills gaps while retaining uncertainty near construction and traffic events.",
+    "authors": ["Lin Zhou", "Maya Ross"],
+    "year": 2020,
+    "field": "Urban computing",
+    "source": "Civic data review"
+  },
+  {
+    "id": "manuscript-topic-search-2023",
+    "title": "Semantic Discovery Across Small Scientific Collections",
+    "abstract": "Dense text embeddings connect natural-language research questions to relevant abstracts in specialized archives. Metadata predicates narrow results by year and discipline without replacing semantic ranking.",
+    "authors": ["Ada Flynn", "Ravi Shah"],
+    "year": 2023,
+    "field": "Information retrieval",
+    "source": "Rune demo proceedings"
+  }
+]
