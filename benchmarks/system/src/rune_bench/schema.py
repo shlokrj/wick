@@ -43,6 +43,7 @@ class WorkloadConfig(RuneBenchModel):
     name: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,63}$")
     dataset: DatasetConfig
     top_k: int = Field(ge=1, le=1000)
+    index_type: Literal["exact", "hnsw"] = "hnsw"
     hnsw: HnswConfig = HnswConfig()
     workers: int = Field(default=1, ge=1, le=256)
     batch_size: int = Field(default=32, ge=1, le=1000)

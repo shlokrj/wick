@@ -1,0 +1,44 @@
+{
+  "schema_version": "1",
+  "name": "smoke",
+  "workloads": [
+    {
+      "name": "exact-cosine-smoke",
+      "dataset": {
+        "record_count": 128,
+        "query_count": 100,
+        "dimensions": 32,
+        "seed": 42,
+        "metric": "cosine",
+        "metadata_selectivity": 0.5
+      },
+      "top_k": 5,
+      "index_type": "exact",
+      "workers": 2,
+      "batch_size": 64,
+      "warmup_queries": 10
+    },
+    {
+      "name": "hnsw-cosine-smoke",
+      "dataset": {
+        "record_count": 128,
+        "query_count": 100,
+        "dimensions": 32,
+        "seed": 42,
+        "metric": "cosine",
+        "metadata_selectivity": 0.5
+      },
+      "top_k": 5,
+      "index_type": "hnsw",
+      "hnsw": {
+        "m": 8,
+        "ef_construction": 64,
+        "ef_search": 32,
+        "seed": 42
+      },
+      "workers": 2,
+      "batch_size": 64,
+      "warmup_queries": 10
+    }
+  ]
+}

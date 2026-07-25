@@ -144,7 +144,7 @@ def run_workload(*, workload: WorkloadConfig, rune_binary: Path) -> WorkloadOutp
                     vector=dataset.queries[0],
                     top_k=workload.top_k,
                     filter=_query_filter(filtered),
-                    ef_search=workload.hnsw.ef_search,
+                    ef_search=_ef_search(workload),
                 )
                 if not verification.results:
                     raise RuntimeError("recovered collection returned no search results")
@@ -193,7 +193,7 @@ def _build_collection(
         name="benchmark",
         dimensions=workload.dataset.dimensions,
         distance_metric=workload.dataset.metric.value,
-        index_type="hnsw",
+        index_type=workload.index_type,
         m=workload.hnsw.m,
         ef_construction=workload.hnsw.ef_construction,
         ef_search=workload.hnsw.ef_search,
@@ -239,7 +239,7 @@ def _warm_up(
             vector=dataset.queries[index % workload.dataset.query_count],
             top_k=workload.top_k,
             filter=_query_filter(filtered),
-            ef_search=workload.hnsw.ef_search,
+            ef_search=_ef_search(workload),
         )
 
 
@@ -311,7 +311,7 @@ def _search_worker(
                     vector=dataset.queries[query_index],
                     top_k=workload.top_k,
                     filter=_query_filter(filtered),
-                    ef_search=workload.hnsw.ef_search,
+                    ef_search=_ef_search(workload),
                 )
                 client_latency_ms = (time.perf_counter() - started) * 1000.0
                 samples.append(
@@ -338,6 +338,10 @@ def _search_worker(
 
 def _query_filter(filtered: bool) -> Filter | None:
     return Filter.eq("benchmark_partition", "selected") if filtered else None
+
+
+def _ef_search(workload: WorkloadConfig) -> int | None:
+    return workload.hnsw.ef_search if workload.index_type == "hnsw" else None
 
 
 def _record_id(index: int) -> str:

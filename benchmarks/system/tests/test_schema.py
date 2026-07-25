@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 from pydantic import ValidationError
 
@@ -53,3 +55,16 @@ def test_workload_rejects_impossible_filter_and_worker_shapes() -> None:
         _workload(top_k=100)
     with pytest.raises(ValidationError, match="workers"):
         _workload(workers=21)
+
+
+def test_repository_profiles_match_the_versioned_schema() -> None:
+    profiles = Path(__file__).parents[1] / "profiles"
+    loaded = [
+        BenchmarkProfile.model_validate_json(path.read_text(encoding="utf-8"))
+        for path in sorted(profiles.glob("*.json"))
+    ]
+    assert [profile.name for profile in loaded] == ["full", "local", "smoke"]
+    assert {workload.index_type for profile in loaded for workload in profile.workloads} == {
+        "exact",
+        "hnsw",
+    }

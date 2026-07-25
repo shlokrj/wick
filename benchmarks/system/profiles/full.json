@@ -1,0 +1,88 @@
+{
+  "schema_version": "1",
+  "name": "full",
+  "workloads": [
+    {
+      "name": "exact-cosine-100k",
+      "dataset": {
+        "record_count": 100000,
+        "query_count": 1000,
+        "dimensions": 128,
+        "seed": 42,
+        "metric": "cosine",
+        "metadata_selectivity": 1.0
+      },
+      "top_k": 10,
+      "index_type": "exact",
+      "workers": 16,
+      "batch_size": 256,
+      "warmup_queries": 100
+    },
+    {
+      "name": "hnsw-cosine-100k",
+      "dataset": {
+        "record_count": 100000,
+        "query_count": 1000,
+        "dimensions": 128,
+        "seed": 42,
+        "metric": "cosine",
+        "metadata_selectivity": 1.0
+      },
+      "top_k": 10,
+      "index_type": "hnsw",
+      "hnsw": {
+        "m": 16,
+        "ef_construction": 200,
+        "ef_search": 64,
+        "seed": 42
+      },
+      "workers": 16,
+      "batch_size": 256,
+      "warmup_queries": 100
+    },
+    {
+      "name": "hnsw-euclidean-100k",
+      "dataset": {
+        "record_count": 100000,
+        "query_count": 1000,
+        "dimensions": 384,
+        "seed": 84,
+        "metric": "euclidean",
+        "metadata_selectivity": 0.1
+      },
+      "top_k": 10,
+      "index_type": "hnsw",
+      "hnsw": {
+        "m": 32,
+        "ef_construction": 200,
+        "ef_search": 256,
+        "seed": 84
+      },
+      "workers": 16,
+      "batch_size": 256,
+      "warmup_queries": 100
+    },
+    {
+      "name": "hnsw-cosine-768d-100k",
+      "dataset": {
+        "record_count": 100000,
+        "query_count": 1000,
+        "dimensions": 768,
+        "seed": 126,
+        "metric": "cosine",
+        "metadata_selectivity": 0.01
+      },
+      "top_k": 100,
+      "index_type": "hnsw",
+      "hnsw": {
+        "m": 32,
+        "ef_construction": 200,
+        "ef_search": 256,
+        "seed": 126
+      },
+      "workers": 16,
+      "batch_size": 256,
+      "warmup_queries": 100
+    }
+  ]
+}

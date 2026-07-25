@@ -28,6 +28,7 @@ node_modules/
 .next/
 *.tsbuildinfo
 /examples/paper_search/.demo-data/
+/benchmarks/system/results/
 
 # editors and operating systems
 .DS_Store
