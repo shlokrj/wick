@@ -387,6 +387,47 @@ TEST_F(StorageEngineTest, ExposesPerCollectionRecordCacheMetrics) {
             rune::ErrorCode::kCollectionNotFound);
 }
 
+TEST_F(StorageEngineTest, EstimatesCompactedPrimaryStorageExactly) {
+  auto opened = rune::storage::StorageEngine::open(data_directory_);
+  ASSERT_TRUE(opened);
+  ASSERT_TRUE(opened.value()->create_collection(config()));
+  const std::string payload(4'000, 'x');
+  const auto created_at = std::chrono::system_clock::now();
+  for (std::size_t index = 0; index < 10; ++index) {
+    ASSERT_TRUE(opened.value()->append_insert(
+        "documents", "record-" + std::to_string(index),
+        std::vector<float>{1.0F, 0.0F, 0.0F},
+        rune::Metadata{{"payload", payload}}, created_at));
+  }
+  for (std::size_t index = 0; index < 9; ++index) {
+    ASSERT_TRUE(opened.value()->append_delete(
+        "documents", "record-" + std::to_string(index)));
+  }
+  const std::vector<rune::Record> active{
+      {
+          .internal_id = rune::InternalId{9},
+          .external_id = "record-9",
+          .vector = {1.0F, 0.0F, 0.0F},
+          .metadata = {{"payload", payload}},
+          .created_at = created_at,
+      },
+  };
+
+  auto stats =
+      opened.value()->maintenance_stats("documents", active);
+
+  ASSERT_TRUE(stats);
+  EXPECT_EQ(stats.value().primary_physical_bytes,
+            std::filesystem::file_size(records_path()));
+  EXPECT_GT(stats.value().primary_physical_bytes,
+            stats.value().compacted_physical_bytes);
+  EXPECT_EQ(stats.value().reclaimable_physical_bytes,
+            stats.value().primary_physical_bytes -
+                stats.value().compacted_physical_bytes);
+  EXPECT_EQ(stats.value().compacted_physical_bytes,
+            rune::storage::kPageSize);
+}
+
 TEST_F(StorageEngineTest, RedoesCommittedInsertAndRemainsIdempotent) {
   auto opened = rune::storage::StorageEngine::open(data_directory_);
   ASSERT_TRUE(opened);

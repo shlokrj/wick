@@ -13,6 +13,7 @@
 
 #include "rune/collection.hpp"
 #include "rune/metadata.hpp"
+#include "rune/record.hpp"
 #include "rune/result.hpp"
 #include "rune/storage/buffer_pool.hpp"
 #include "rune/storage/paged_file.hpp"
@@ -33,6 +34,14 @@ struct LoadedCollection {
   std::vector<Mutation> mutations;
   std::vector<std::byte> index_snapshot;
   std::uint64_t final_mutation_sequence;
+};
+
+struct StorageMaintenanceStats {
+  std::uint64_t primary_logical_bytes;
+  std::uint64_t primary_physical_bytes;
+  std::uint64_t compacted_logical_bytes;
+  std::uint64_t compacted_physical_bytes;
+  std::uint64_t reclaimable_physical_bytes;
 };
 
 class StorageEngine {
@@ -71,6 +80,9 @@ class StorageEngine {
   }
   [[nodiscard]] Result<BufferPoolMetrics> record_cache_metrics(
       std::string_view collection) const;
+  [[nodiscard]] Result<StorageMaintenanceStats> maintenance_stats(
+      std::string_view collection,
+      std::span<const Record> active_records) const;
 
  private:
   struct CollectionState {

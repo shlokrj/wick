@@ -627,6 +627,55 @@ Result<std::unique_ptr<PagedFile>> migrate_legacy_records_file(
       PageFileMode::kOpenExisting);
 }
 
+Result<std::uint64_t> compacted_logical_size(
+    const CollectionConfig& config,
+    std::span<const Record> active_records) {
+  std::uint64_t logical_size = kRecordsFileHeaderBytes;
+  std::uint64_t sequence = 1;
+  for (const auto& record : active_records) {
+    if (record.deleted) {
+      return Result<std::uint64_t>::failure(
+          {ErrorCode::kInvalidArgument,
+           "compaction input contains a deleted record"});
+    }
+    auto frame = encode_mutation_frame(
+        {
+            .type = MutationType::kInsert,
+            .external_id = record.external_id,
+            .vector = record.vector,
+            .sequence = sequence,
+            .created_at = record.created_at,
+            .metadata = record.metadata,
+        },
+        config);
+    if (!frame) {
+      return Result<std::uint64_t>::failure(frame.error());
+    }
+    if (frame.value().size() >
+        std::numeric_limits<std::uint64_t>::max() - logical_size) {
+      return Result<std::uint64_t>::failure(
+          storage_error("compacted records size exceeds the storage limit"));
+    }
+    logical_size += frame.value().size();
+    ++sequence;
+  }
+  return Result<std::uint64_t>::success(logical_size);
+}
+
+Result<std::uint64_t> physical_size_for_logical(
+    std::uint64_t logical_size) {
+  const std::uint64_t pages =
+      logical_size == 0
+          ? 0
+          : (logical_size - 1U) / kPagePayloadBytes + 1U;
+  if (pages >
+      std::numeric_limits<std::uint64_t>::max() / kPageSize) {
+    return Result<std::uint64_t>::failure(
+        storage_error("compacted page count exceeds the storage limit"));
+  }
+  return Result<std::uint64_t>::success(pages * kPageSize);
+}
+
 Result<OpenedRecords> open_records_file(
     const std::filesystem::path& path,
     const CollectionConfig& config) {
@@ -1305,6 +1354,45 @@ Result<BufferPoolMetrics> StorageEngine::record_cache_metrics(
   }
   return Result<BufferPoolMetrics>::success(
       found->second.records->metrics());
+}
+
+Result<StorageMaintenanceStats> StorageEngine::maintenance_stats(
+    std::string_view collection,
+    std::span<const Record> active_records) const {
+  std::scoped_lock lock(mutex_);
+  const auto found = collections_.find(std::string(collection));
+  if (found == collections_.end()) {
+    return Result<StorageMaintenanceStats>::failure(
+        {ErrorCode::kCollectionNotFound,
+         "collection '" + std::string(collection) +
+             "' was not found"});
+  }
+  auto compacted_logical =
+      compacted_logical_size(found->second.config, active_records);
+  if (!compacted_logical) {
+    return Result<StorageMaintenanceStats>::failure(
+        compacted_logical.error());
+  }
+  auto compacted_physical =
+      physical_size_for_logical(compacted_logical.value());
+  if (!compacted_physical) {
+    return Result<StorageMaintenanceStats>::failure(
+        compacted_physical.error());
+  }
+  const std::uint64_t current_physical =
+      static_cast<std::uint64_t>(
+          found->second.records->page_count()) *
+      kPageSize;
+  return Result<StorageMaintenanceStats>::success({
+      .primary_logical_bytes = found->second.records->size(),
+      .primary_physical_bytes = current_physical,
+      .compacted_logical_bytes = compacted_logical.value(),
+      .compacted_physical_bytes = compacted_physical.value(),
+      .reclaimable_physical_bytes =
+          current_physical > compacted_physical.value()
+              ? current_physical - compacted_physical.value()
+              : 0,
+  });
 }
 
 Status StorageEngine::create_collection(const CollectionConfig& config) {
