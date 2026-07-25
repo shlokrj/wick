@@ -295,8 +295,10 @@ void BufferPool::unpin(std::size_t frame_index,
                        std::uint64_t generation) noexcept {
   std::scoped_lock lock(mutex_);
   Frame& frame = frames_[frame_index];
-  assert(frame.generation == generation);
-  assert(frame.pin_count > 0);
+  if (frame.generation != generation || frame.pin_count == 0) {
+    assert(false && "pinned page handle is stale");
+    return;
+  }
   --frame.pin_count;
 }
 
