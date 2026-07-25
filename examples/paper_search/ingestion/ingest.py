@@ -162,8 +162,8 @@ def prepare_collection(client: RuneClient, dimensions: int, *, reset: bool) -> N
             dimensions=dimensions,
             distance_metric=DistanceMetric.COSINE,
             index_type="hnsw",
-            m=16,
-            ef_construction=200,
+            m=8,
+            ef_construction=32,
             ef_search=64,
         )
     except CollectionAlreadyExistsError:

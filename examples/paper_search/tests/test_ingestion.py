@@ -111,8 +111,8 @@ def test_resets_creates_and_populates_the_demo_collection() -> None:
                         "distance_metric": "cosine",
                         "index": {
                             "type": "hnsw",
-                            "m": 16,
-                            "ef_construction": 200,
+                            "m": 8,
+                            "ef_construction": 32,
                             "ef_search": 64,
                             "seed": 42,
                         },
