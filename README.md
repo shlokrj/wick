@@ -15,7 +15,7 @@ wrapping another vector database.
 | HTTP API | cpp-httplib |
 | JSON | nlohmann/json |
 | Testing | GoogleTest |
-| Storage | Fixed-size pages, a bounded clock buffer pool, append-only records, and a redo WAL |
+| Storage | Fixed-size pages, a bounded clock buffer pool, redo WAL, and atomic compaction |
 | Vector search | Exact scan and custom HNSW |
 | Runtime checks | AddressSanitizer, UndefinedBehaviorSanitizer, and ThreadSanitizer |
 | Continuous integration | GitHub Actions on macOS and Ubuntu |
