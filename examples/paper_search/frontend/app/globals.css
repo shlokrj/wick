@@ -8,8 +8,6 @@
   --pink: #ffc0cb;
   --yellow: #fce883;
   --teal: #069494;
-  --body: var(--font-lato), Arial, sans-serif;
-  --display: var(--font-poppins), Arial, sans-serif;
   --page-gutter: clamp(20px, 5vw, 76px);
   --page-width: 1440px;
 }
@@ -24,6 +22,8 @@ html {
 }
 
 body {
+  --body: var(--font-lato), Arial, sans-serif;
+  --display: var(--font-poppins), Arial, sans-serif;
   margin: 0;
   color: var(--ink);
   background: var(--canvas);
