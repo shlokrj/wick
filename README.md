@@ -17,5 +17,5 @@ wrapping another vector database.
 | Testing | GoogleTest |
 | Storage | Custom append-only binary storage and redo WAL |
 | Vector search | Exact scan and custom HNSW |
-| Runtime checks | AddressSanitizer and UndefinedBehaviorSanitizer |
+| Runtime checks | AddressSanitizer, UndefinedBehaviorSanitizer, and ThreadSanitizer |
 | Continuous integration | GitHub Actions on macOS and Ubuntu |
