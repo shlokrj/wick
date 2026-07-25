@@ -660,6 +660,82 @@ TEST(RuneServiceTest, LoadsHnswSnapshotAfterGracefulClose) {
   }));
 }
 
+TEST(RuneServiceTest, CompactsTombstonesAndRebuildsHnswDurably) {
+  TempDataDirectory data_directory;
+  auto opened = RuneService::open(data_directory.path());
+  ASSERT_TRUE(opened);
+  ASSERT_TRUE(opened.value()->create_collection({
+      .name = "points",
+      .dimensions = 2,
+      .metric = DistanceMetric::kEuclidean,
+      .index = persistent_hnsw_config(),
+  }));
+  const std::string payload(1'000, 'x');
+  for (std::size_t point = 0; point < 100; ++point) {
+    const std::array<float, 2> vector{
+        static_cast<float>(point), 1.0F};
+    ASSERT_TRUE(opened.value()->insert(
+        "points", "point-" + std::to_string(point), vector,
+        rune::Metadata{{"payload", payload}}));
+  }
+  for (std::size_t point = 0; point < 80; ++point) {
+    ASSERT_TRUE(opened.value()->delete_record(
+        "points", "point-" + std::to_string(point)));
+  }
+  auto before = opened.value()->maintenance_stats("points");
+  ASSERT_TRUE(before);
+  EXPECT_EQ(before.value().active_records, 20U);
+  EXPECT_EQ(before.value().allocated_records, 100U);
+  EXPECT_EQ(before.value().tombstone_records, 80U);
+  EXPECT_DOUBLE_EQ(before.value().tombstone_ratio, 0.8);
+  EXPECT_GT(before.value().reclaimable_physical_bytes, 0U);
+  const std::array<float, 2> query{99.0F, 1.0F};
+  auto searched_before = opened.value()->search("points", query, 1);
+  ASSERT_TRUE(searched_before);
+  ASSERT_EQ(searched_before.value().size(), 1U);
+  EXPECT_EQ(searched_before.value()[0].external_id, "point-99");
+
+  auto compacted = opened.value()->compact_collection("points");
+
+  ASSERT_TRUE(compacted);
+  EXPECT_EQ(compacted.value().records_reclaimed, 80U);
+  EXPECT_GT(compacted.value().primary_bytes_before,
+            compacted.value().primary_bytes_after);
+  EXPECT_EQ(compacted.value().primary_bytes_reclaimed,
+            compacted.value().primary_bytes_before -
+                compacted.value().primary_bytes_after);
+  EXPECT_TRUE(compacted.value().index_rebuilt);
+  EXPECT_EQ(compacted.value().collection.active_records, 20U);
+  EXPECT_EQ(compacted.value().collection.allocated_records, 20U);
+  EXPECT_EQ(compacted.value().collection.tombstone_records, 0U);
+  auto last = opened.value()->get_record("points", "point-99");
+  ASSERT_TRUE(last);
+  EXPECT_EQ(last.value().internal_id.value, 19U);
+  auto searched_after = opened.value()->search("points", query, 1);
+  ASSERT_TRUE(searched_after);
+  ASSERT_EQ(searched_after.value().size(), 1U);
+  EXPECT_EQ(searched_after.value()[0].external_id, "point-99");
+  EXPECT_TRUE(opened.value()->insert(
+      "points", "point-0", std::array<float, 2>{0.0F, 1.0F}));
+  ASSERT_TRUE(opened.value()->close());
+  opened.value().reset();
+
+  auto reopened = RuneService::open(data_directory.path());
+  ASSERT_TRUE(reopened);
+  const auto inspected = reopened.value()->get_collection("points");
+  ASSERT_TRUE(inspected);
+  EXPECT_EQ(inspected.value().active_records, 21U);
+  EXPECT_EQ(inspected.value().allocated_records, 21U);
+  EXPECT_EQ(inspected.value().tombstone_records, 0U);
+  EXPECT_EQ(inspected.value().index_recovery,
+            rune::IndexRecoveryState::kLoaded);
+  EXPECT_TRUE(reopened.value()->get_record("points", "point-0"));
+  auto recovered_search = reopened.value()->search("points", query, 1);
+  ASSERT_TRUE(recovered_search);
+  ASSERT_EQ(recovered_search.value().size(), 1U);
+  EXPECT_EQ(recovered_search.value()[0].external_id, "point-99");
+}
+
 TEST(RuneServiceTest, RebuildsAndReplacesMissingHnswSnapshot) {
   TempDataDirectory data_directory;
   create_persistent_hnsw(data_directory.path(), 32);

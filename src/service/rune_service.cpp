@@ -336,6 +336,102 @@ DatabaseStatus RuneService::status() const {
   return status;
 }
 
+Result<CollectionMaintenanceStats> RuneService::maintenance_stats(
+    std::string_view collection) const {
+  std::shared_lock registry_lock(registry_mutex_);
+  if (closed_) {
+    return Result<CollectionMaintenanceStats>::failure(
+        service_closed());
+  }
+  const auto iterator = collections_.find(std::string(collection));
+  if (iterator == collections_.end()) {
+    return Result<CollectionMaintenanceStats>::failure(
+        collection_not_found(collection));
+  }
+  std::shared_lock collection_lock(iterator->second->mutex);
+  const Collection& in_memory_collection =
+      iterator->second->collection;
+  registry_lock.unlock();
+  const auto active = in_memory_collection.active_records();
+  storage::StorageMaintenanceStats storage_stats{};
+  if (storage_) {
+    auto measured =
+        storage_->maintenance_stats(collection, active);
+    if (!measured) {
+      return Result<CollectionMaintenanceStats>::failure(
+          measured.error());
+    }
+    storage_stats = measured.value();
+  }
+  return Result<CollectionMaintenanceStats>::success({
+      .name = std::string(collection),
+      .active_records = in_memory_collection.active_size(),
+      .allocated_records = in_memory_collection.allocated_size(),
+      .tombstone_records = in_memory_collection.tombstone_size(),
+      .tombstone_ratio = in_memory_collection.tombstone_ratio(),
+      .primary_logical_bytes =
+          storage_stats.primary_logical_bytes,
+      .primary_physical_bytes =
+          storage_stats.primary_physical_bytes,
+      .compacted_logical_bytes =
+          storage_stats.compacted_logical_bytes,
+      .compacted_physical_bytes =
+          storage_stats.compacted_physical_bytes,
+      .reclaimable_physical_bytes =
+          storage_stats.reclaimable_physical_bytes,
+  });
+}
+
+Result<CollectionCompactionResult> RuneService::compact_collection(
+    std::string_view collection) {
+  std::shared_lock registry_lock(registry_mutex_);
+  if (closed_) {
+    return Result<CollectionCompactionResult>::failure(
+        service_closed());
+  }
+  const auto iterator = collections_.find(std::string(collection));
+  if (iterator == collections_.end()) {
+    return Result<CollectionCompactionResult>::failure(
+        collection_not_found(collection));
+  }
+  std::unique_lock collection_lock(iterator->second->mutex);
+  Collection& current = iterator->second->collection;
+  registry_lock.unlock();
+  const std::size_t allocated_before = current.allocated_size();
+  auto rebuilt = current.compacted();
+  if (!rebuilt) {
+    return Result<CollectionCompactionResult>::failure(
+        rebuilt.error());
+  }
+  const auto active = rebuilt.value().active_records();
+  storage::StorageCompactionResult storage_result{};
+  if (storage_) {
+    auto compacted = storage_->compact_collection(
+        collection, active, rebuilt.value());
+    if (!compacted) {
+      return Result<CollectionCompactionResult>::failure(
+          compacted.error());
+    }
+    storage_result = compacted.value();
+  }
+  const bool index_rebuilt =
+      current.config().index.type == index::IndexType::kHnsw;
+  current = std::move(rebuilt).value();
+  const auto info = collection_info(current);
+  return Result<CollectionCompactionResult>::success({
+      .collection = info,
+      .records_reclaimed =
+          allocated_before - current.allocated_size(),
+      .primary_bytes_before =
+          storage_result.primary_bytes_before,
+      .primary_bytes_after =
+          storage_result.primary_bytes_after,
+      .primary_bytes_reclaimed =
+          storage_result.primary_bytes_reclaimed,
+      .index_rebuilt = index_rebuilt,
+  });
+}
+
 Status RuneService::flush() {
   std::unique_lock registry_lock(registry_mutex_);
   if (closed_) {

@@ -42,6 +42,28 @@ struct DatabaseStatus {
   bool previous_shutdown_was_clean;
 };
 
+struct CollectionMaintenanceStats {
+  std::string name;
+  std::size_t active_records;
+  std::size_t allocated_records;
+  std::size_t tombstone_records;
+  double tombstone_ratio;
+  std::uint64_t primary_logical_bytes;
+  std::uint64_t primary_physical_bytes;
+  std::uint64_t compacted_logical_bytes;
+  std::uint64_t compacted_physical_bytes;
+  std::uint64_t reclaimable_physical_bytes;
+};
+
+struct CollectionCompactionResult {
+  CollectionInfo collection;
+  std::size_t records_reclaimed;
+  std::uint64_t primary_bytes_before;
+  std::uint64_t primary_bytes_after;
+  std::uint64_t primary_bytes_reclaimed;
+  bool index_rebuilt;
+};
+
 class RuneService {
  public:
   RuneService();
@@ -77,6 +99,10 @@ class RuneService {
                                                               {}) const;
 
   [[nodiscard]] DatabaseStatus status() const;
+  [[nodiscard]] Result<CollectionMaintenanceStats> maintenance_stats(
+      std::string_view collection) const;
+  [[nodiscard]] Result<CollectionCompactionResult> compact_collection(
+      std::string_view collection);
   [[nodiscard]] Status flush();
  [[nodiscard]] Status close();
 
