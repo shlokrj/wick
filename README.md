@@ -15,6 +15,9 @@ wrapping another vector database.
 | HTTP API | cpp-httplib |
 | JSON | nlohmann/json |
 | Python SDK | Python 3.11+, httpx, Pydantic, and NumPy |
+| Demo frontend | Next.js 16, React 19, and TypeScript |
+| Embeddings | FastAPI and Sentence Transformers |
+| Local stack | Native processes or Docker Compose |
 | Testing | GoogleTest |
 | Storage | Fixed-size pages, a bounded clock buffer pool, redo WAL, and atomic compaction |
 | Vector search | Exact scan and custom HNSW |
@@ -45,3 +48,13 @@ with RuneClient("http://127.0.0.1:8080") as client:
 
 See [the Python client documentation](clients/python/README.md) for collection
 management, batch insertion, metadata filters, exceptions, and testing.
+
+## Paper-search demo
+
+The first full Rune application is a local semantic search experience over an
+original synthetic research-paper corpus. It generates text embeddings,
+ingests them through the Python SDK, searches Rune's cosine HNSW index, and
+shows ranked results, metadata filters, and latency in a Next.js interface.
+
+See [the paper-search guide](examples/paper_search/README.md) for the one-command
+Docker workflow and native setup.
