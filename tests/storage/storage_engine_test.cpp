@@ -17,6 +17,8 @@
 #include "rune/error.hpp"
 #include "rune/index/index_config.hpp"
 #include "rune/metadata.hpp"
+#include "rune/storage/page.hpp"
+#include "rune/storage/paged_file.hpp"
 #include "rune/storage/storage_engine.hpp"
 #include "rune/vector/distance.hpp"
 #include "rune/wal/log_record.hpp"
@@ -78,6 +80,55 @@ std::vector<std::byte> read_binary_file(
 void append_binary_file(const std::filesystem::path& path,
                         std::span<const std::byte> bytes) {
   std::ofstream file(path, std::ios::binary | std::ios::app);
+  ASSERT_TRUE(file);
+  file.write(reinterpret_cast<const char*>(bytes.data()),
+             static_cast<std::streamsize>(bytes.size()));
+  ASSERT_TRUE(file);
+}
+
+void append_paged_file(const std::filesystem::path& path,
+                       std::span<const std::byte> bytes) {
+  auto file = rune::storage::PagedFile::open(
+      path, 2, rune::storage::PageFileMode::kOpenExisting);
+  ASSERT_TRUE(file);
+  ASSERT_TRUE(file.value()->append(bytes));
+  ASSERT_TRUE(file.value()->flush());
+}
+
+std::uint64_t paged_file_size(const std::filesystem::path& path) {
+  auto file = rune::storage::PagedFile::open(
+      path, 2, rune::storage::PageFileMode::kOpenExisting);
+  EXPECT_TRUE(file);
+  return file ? file.value()->size() : 0;
+}
+
+void truncate_paged_file(const std::filesystem::path& path,
+                         std::uint64_t size) {
+  auto file = rune::storage::PagedFile::open(
+      path, 2, rune::storage::PageFileMode::kOpenExisting);
+  ASSERT_TRUE(file);
+  ASSERT_TRUE(file.value()->truncate(size));
+}
+
+std::vector<std::byte> read_paged_file(
+    const std::filesystem::path& path) {
+  auto file = rune::storage::PagedFile::open(
+      path, 2, rune::storage::PageFileMode::kOpenExisting);
+  EXPECT_TRUE(file);
+  if (!file) {
+    return {};
+  }
+  std::vector<std::byte> bytes(
+      static_cast<std::size_t>(file.value()->size()));
+  auto read = file.value()->read_at_most(bytes, 0);
+  EXPECT_TRUE(read);
+  EXPECT_EQ(read ? read.value() : 0, bytes.size());
+  return bytes;
+}
+
+void overwrite_binary_file(const std::filesystem::path& path,
+                           std::span<const std::byte> bytes) {
+  std::ofstream file(path, std::ios::binary | std::ios::trunc);
   ASSERT_TRUE(file);
   file.write(reinterpret_cast<const char*>(bytes.data()),
              static_cast<std::streamsize>(bytes.size()));
@@ -260,6 +311,82 @@ TEST_F(StorageEngineTest, MigratesACollectionWithoutWal) {
   EXPECT_EQ(checkpoint.mutation_sequence, 1U);
 }
 
+TEST_F(StorageEngineTest, MigratesLegacyRecordStreamToPages) {
+  auto opened = rune::storage::StorageEngine::open(data_directory_);
+  ASSERT_TRUE(opened);
+  ASSERT_TRUE(opened.value()->create_collection(config()));
+  ASSERT_TRUE(opened.value()->append_insert(
+      "documents", "legacy-file",
+      std::vector<float>{1.0F, 0.0F, 0.0F}));
+  ASSERT_TRUE(opened.value()->close());
+  opened.value().reset();
+
+  const auto logical_records = read_paged_file(records_path());
+  overwrite_binary_file(records_path(), logical_records);
+  ASSERT_EQ(std::filesystem::file_size(records_path()),
+            logical_records.size());
+
+  auto migrated = rune::storage::StorageEngine::open(data_directory_);
+
+  ASSERT_TRUE(migrated);
+  const auto loaded = migrated.value()->take_loaded_collections();
+  ASSERT_EQ(loaded.size(), 1U);
+  ASSERT_EQ(loaded[0].mutations.size(), 1U);
+  EXPECT_EQ(loaded[0].mutations[0].external_id, "legacy-file");
+  const auto physical = read_binary_file(records_path());
+  ASSERT_GE(physical.size(), rune::storage::kPageMagic.size());
+  EXPECT_TRUE(std::ranges::equal(
+      std::span(physical).first(rune::storage::kPageMagic.size()),
+      rune::storage::kPageMagic));
+}
+
+TEST_F(StorageEngineTest, PersistsMutationAcrossPageBoundaries) {
+  auto wide = config();
+  wide.dimensions = 5'000;
+  std::vector<float> vector(wide.dimensions, 1.0F);
+  auto opened = rune::storage::StorageEngine::open(data_directory_);
+  ASSERT_TRUE(opened);
+  ASSERT_TRUE(opened.value()->create_collection(wide));
+  ASSERT_TRUE(opened.value()->append_insert(
+      "documents", "wide", vector,
+      rune::Metadata{{"source", std::string("multi-page")}}));
+  ASSERT_TRUE(opened.value()->close());
+  EXPECT_GE(std::filesystem::file_size(records_path()),
+            2U * rune::storage::kPageSize);
+
+  auto reopened = rune::storage::StorageEngine::open(data_directory_);
+
+  ASSERT_TRUE(reopened);
+  const auto loaded = reopened.value()->take_loaded_collections();
+  ASSERT_EQ(loaded.size(), 1U);
+  ASSERT_EQ(loaded[0].mutations.size(), 1U);
+  EXPECT_EQ(loaded[0].mutations[0].vector, vector);
+  EXPECT_EQ(std::get<std::string>(
+                loaded[0].mutations[0].metadata.at("source")),
+            "multi-page");
+}
+
+TEST_F(StorageEngineTest, ExposesPerCollectionRecordCacheMetrics) {
+  auto opened = rune::storage::StorageEngine::open(data_directory_);
+  ASSERT_TRUE(opened);
+  ASSERT_TRUE(opened.value()->create_collection(config()));
+  ASSERT_TRUE(opened.value()->append_insert(
+      "documents", "cached",
+      std::vector<float>{1.0F, 0.0F, 0.0F}));
+
+  auto metrics =
+      opened.value()->record_cache_metrics("documents");
+  auto missing = opened.value()->record_cache_metrics("missing");
+
+  ASSERT_TRUE(metrics);
+  EXPECT_GT(metrics.value().hits + metrics.value().misses, 0U);
+  EXPECT_GE(metrics.value().hit_rate(), 0.0);
+  EXPECT_LE(metrics.value().hit_rate(), 1.0);
+  ASSERT_FALSE(missing);
+  EXPECT_EQ(missing.error().code,
+            rune::ErrorCode::kCollectionNotFound);
+}
+
 TEST_F(StorageEngineTest, RedoesCommittedInsertAndRemainsIdempotent) {
   auto opened = rune::storage::StorageEngine::open(data_directory_);
   ASSERT_TRUE(opened);
@@ -290,8 +417,7 @@ TEST_F(StorageEngineTest, RedoesCommittedInsertAndRemainsIdempotent) {
   ASSERT_EQ(loaded[0].mutations.size(), 1U);
   EXPECT_EQ(loaded[0].mutations[0].external_id, "recovered");
   EXPECT_EQ(loaded[0].mutations[0].metadata, mutation.metadata);
-  const auto recovered_primary_size =
-      std::filesystem::file_size(records_path());
+  const auto recovered_primary_size = paged_file_size(records_path());
   ASSERT_TRUE(recovered.value()->close());
   recovered.value().reset();
 
@@ -302,7 +428,7 @@ TEST_F(StorageEngineTest, RedoesCommittedInsertAndRemainsIdempotent) {
                 .at(0)
                 .mutations.size(),
             1U);
-  EXPECT_EQ(std::filesystem::file_size(records_path()),
+  EXPECT_EQ(paged_file_size(records_path()),
             recovered_primary_size);
 }
 
@@ -326,8 +452,8 @@ TEST_F(StorageEngineTest, SkipsCommittedMutationAlreadyInPrimary) {
   auto primary =
       rune::storage::encode_mutation_frame(mutation, config());
   ASSERT_TRUE(primary);
-  append_binary_file(records_path(), primary.value());
-  const auto primary_size = std::filesystem::file_size(records_path());
+  append_paged_file(records_path(), primary.value());
+  const auto primary_size = paged_file_size(records_path());
 
   auto recovered = rune::storage::StorageEngine::open(data_directory_);
 
@@ -337,7 +463,7 @@ TEST_F(StorageEngineTest, SkipsCommittedMutationAlreadyInPrimary) {
                 .at(0)
                 .mutations.size(),
             1U);
-  EXPECT_EQ(std::filesystem::file_size(records_path()), primary_size);
+  EXPECT_EQ(paged_file_size(records_path()), primary_size);
 }
 
 TEST_F(StorageEngineTest, RejectsPrimaryMutationThatDiffersFromWal) {
@@ -367,7 +493,7 @@ TEST_F(StorageEngineTest, RejectsPrimaryMutationThatDiffersFromWal) {
   auto primary =
       rune::storage::encode_mutation_frame(primary_mutation, config());
   ASSERT_TRUE(primary);
-  append_binary_file(records_path(), primary.value());
+  append_paged_file(records_path(), primary.value());
 
   const auto recovered =
       rune::storage::StorageEngine::open(data_directory_);
@@ -403,7 +529,7 @@ TEST_F(StorageEngineTest, IgnoresAndRemovesUncommittedMutation) {
                   .at(0)
                   .mutations.empty());
   EXPECT_EQ(std::filesystem::file_size(wal_path()), checkpoint_size);
-  EXPECT_EQ(std::filesystem::file_size(records_path()),
+  EXPECT_EQ(paged_file_size(records_path()),
             rune::storage::kRecordsFileHeaderBytes);
 }
 
@@ -559,21 +685,15 @@ TEST_F(StorageEngineTest, TruncatesAnIncompleteFinalFrame) {
   ASSERT_TRUE(opened.value()->append_insert("documents", "first",
                                             std::vector<float>{1.0F, 0.0F, 0.0F}));
   ASSERT_TRUE(opened.value()->close());
-  const auto valid_size = std::filesystem::file_size(records_path());
-
-  {
-    std::ofstream records(records_path(), std::ios::binary | std::ios::app);
-    ASSERT_TRUE(records);
-    const std::byte incomplete_header[]{std::byte{'R'}, std::byte{'E'}, std::byte{'C'}};
-    records.write(reinterpret_cast<const char*>(incomplete_header),
-                  sizeof(incomplete_header));
-    ASSERT_TRUE(records);
-  }
+  const auto valid_size = paged_file_size(records_path());
+  const std::byte incomplete_header[]{
+      std::byte{'R'}, std::byte{'E'}, std::byte{'C'}};
+  append_paged_file(records_path(), incomplete_header);
 
   auto reopened = rune::storage::StorageEngine::open(data_directory_);
   ASSERT_TRUE(reopened);
   ASSERT_EQ(reopened.value()->take_loaded_collections().at(0).mutations.size(), 1U);
-  EXPECT_EQ(std::filesystem::file_size(records_path()), valid_size);
+  EXPECT_EQ(paged_file_size(records_path()), valid_size);
 }
 
 TEST_F(StorageEngineTest, RejectsChecksumCorruptionInACompleteFrame) {
@@ -651,15 +771,15 @@ TEST_F(StorageEngineTest, RejectsPrimaryTruncationCoveredByCheckpoint) {
   ASSERT_TRUE(opened.value()->append_insert("documents", "first",
                                             std::vector<float>{1.0F, 0.0F, 0.0F}));
   ASSERT_TRUE(opened.value()->close());
-  const auto complete_size = std::filesystem::file_size(records_path());
+  const auto complete_size = paged_file_size(records_path());
   ASSERT_GT(complete_size, rune::storage::kRecordsFileHeaderBytes);
-  std::filesystem::resize_file(records_path(), complete_size - 1U);
+  truncate_paged_file(records_path(), complete_size - 1U);
 
   auto reopened = rune::storage::StorageEngine::open(data_directory_);
 
   ASSERT_FALSE(reopened);
   EXPECT_EQ(reopened.error().code, rune::ErrorCode::kCorruptionDetected);
-  EXPECT_EQ(std::filesystem::file_size(records_path()),
+  EXPECT_EQ(paged_file_size(records_path()),
             rune::storage::kRecordsFileHeaderBytes);
 }
 

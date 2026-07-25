@@ -31,6 +31,8 @@
 #include "rune/index/hnsw_index.hpp"
 #include "rune/index/index_config.hpp"
 #include "rune/result.hpp"
+#include "rune/storage/page.hpp"
+#include "rune/storage/paged_file.hpp"
 #include "rune/storage/serializer.hpp"
 #include "rune/types.hpp"
 #include "rune/vector/distance.hpp"
@@ -43,6 +45,8 @@ using Json = nlohmann::json;
 
 constexpr std::string_view kManifestFilename = "manifest.json";
 constexpr std::string_view kRecordsFilename = "records.dat";
+constexpr std::string_view kRecordsMigrationTemporaryFilename =
+    ".records.dat.pages.tmp";
 constexpr std::string_view kCleanMarkerFilename = ".clean-shutdown";
 constexpr std::string_view kCleanMarkerTemporaryFilename = ".clean-shutdown.tmp";
 constexpr std::size_t kMaxManifestBytes = 64U << 10U;
@@ -388,8 +392,9 @@ Json manifest_json(const CollectionConfig& config) {
   };
 }
 
-Result<std::vector<Mutation>> scan_records_file(const std::filesystem::path& path,
-                                                const CollectionConfig& config) {
+Result<std::vector<Mutation>> scan_legacy_records_file(
+    const std::filesystem::path& path,
+    const CollectionConfig& config) {
   auto file = open_file(path, O_RDWR);
   if (!file) {
     return Result<std::vector<Mutation>>::failure(file.error());
@@ -463,6 +468,223 @@ Result<std::vector<Mutation>> scan_records_file(const std::filesystem::path& pat
     ++expected_sequence;
   }
   return Result<std::vector<Mutation>>::success(std::move(mutations));
+}
+
+Result<std::vector<Mutation>> scan_paged_records_file(
+    PagedFile& file, const CollectionConfig& config) {
+  std::array<std::byte, kRecordsFileHeaderBytes> file_header{};
+  auto file_header_read = file.read_at_most(file_header, 0);
+  if (!file_header_read) {
+    return Result<std::vector<Mutation>>::failure(
+        file_header_read.error());
+  }
+  if (file_header_read.value() != file_header.size()) {
+    return Result<std::vector<Mutation>>::failure(
+        corruption("records file header is truncated"));
+  }
+  const auto file_header_status =
+      validate_records_file_header(file_header);
+  if (!file_header_status) {
+    return Result<std::vector<Mutation>>::failure(
+        file_header_status.error());
+  }
+
+  std::vector<Mutation> mutations;
+  std::uint64_t offset = kRecordsFileHeaderBytes;
+  std::uint64_t expected_sequence = 1;
+  while (true) {
+    const std::uint64_t frame_start = offset;
+    std::array<std::byte, kMutationFrameHeaderBytes>
+        frame_header_bytes{};
+    auto frame_header_read =
+        file.read_at_most(frame_header_bytes, frame_start);
+    if (!frame_header_read) {
+      return Result<std::vector<Mutation>>::failure(
+          frame_header_read.error());
+    }
+    if (frame_header_read.value() == 0) {
+      break;
+    }
+    if (frame_header_read.value() != frame_header_bytes.size()) {
+      const auto truncate_status = file.truncate(frame_start);
+      if (!truncate_status) {
+        return Result<std::vector<Mutation>>::failure(
+            truncate_status.error());
+      }
+      break;
+    }
+
+    auto frame_header =
+        decode_mutation_frame_header(frame_header_bytes);
+    if (!frame_header) {
+      return Result<std::vector<Mutation>>::failure(
+          frame_header.error());
+    }
+    if (frame_header.value().sequence != expected_sequence) {
+      return Result<std::vector<Mutation>>::failure(
+          corruption("mutation sequence is not contiguous"));
+    }
+    offset += kMutationFrameHeaderBytes;
+
+    std::vector<std::byte> payload(
+        frame_header.value().payload_bytes);
+    auto payload_read = file.read_at_most(payload, offset);
+    if (!payload_read) {
+      return Result<std::vector<Mutation>>::failure(
+          payload_read.error());
+    }
+    if (payload_read.value() != payload.size()) {
+      const auto truncate_status = file.truncate(frame_start);
+      if (!truncate_status) {
+        return Result<std::vector<Mutation>>::failure(
+            truncate_status.error());
+      }
+      break;
+    }
+
+    auto mutation = decode_mutation_payload(
+        frame_header.value(), payload, config);
+    if (!mutation) {
+      return Result<std::vector<Mutation>>::failure(
+          mutation.error());
+    }
+    mutations.push_back(std::move(mutation).value());
+    offset += payload.size();
+    ++expected_sequence;
+  }
+  return Result<std::vector<Mutation>>::success(
+      std::move(mutations));
+}
+
+struct OpenedRecords {
+  std::unique_ptr<PagedFile> file;
+  std::vector<Mutation> mutations;
+};
+
+Result<std::unique_ptr<PagedFile>> migrate_legacy_records_file(
+    const std::filesystem::path& path,
+    const CollectionConfig& config,
+    const std::vector<Mutation>& mutations) {
+  const auto temporary =
+      path.parent_path() /
+      std::string(kRecordsMigrationTemporaryFilename);
+  std::error_code error;
+  std::filesystem::remove(temporary, error);
+  if (error) {
+    return Result<std::unique_ptr<PagedFile>>::failure(
+        storage_error(
+            "failed to clean the temporary paged records file"));
+  }
+  auto paged = PagedFile::open(
+      temporary, kDefaultBufferPoolCapacity,
+      PageFileMode::kCreateNew);
+  if (!paged) {
+    return Result<std::unique_ptr<PagedFile>>::failure(
+        paged.error());
+  }
+  const auto file_header = encode_records_file_header();
+  auto append_status = paged.value()->append(file_header);
+  if (!append_status) {
+    std::filesystem::remove(temporary, error);
+    return Result<std::unique_ptr<PagedFile>>::failure(
+        append_status.error());
+  }
+  for (const auto& mutation : mutations) {
+    auto frame = encode_mutation_frame(mutation, config);
+    if (!frame) {
+      std::filesystem::remove(temporary, error);
+      return Result<std::unique_ptr<PagedFile>>::failure(
+          frame.error());
+    }
+    append_status = paged.value()->append(frame.value());
+    if (!append_status) {
+      std::filesystem::remove(temporary, error);
+      return Result<std::unique_ptr<PagedFile>>::failure(
+          append_status.error());
+    }
+  }
+  const auto flush_status = paged.value()->flush();
+  if (!flush_status) {
+    std::filesystem::remove(temporary, error);
+    return Result<std::unique_ptr<PagedFile>>::failure(
+        flush_status.error());
+  }
+  paged.value().reset();
+
+  std::filesystem::rename(temporary, path, error);
+  if (error) {
+    std::filesystem::remove(temporary, error);
+    return Result<std::unique_ptr<PagedFile>>::failure(
+        storage_error("failed to publish the paged records file"));
+  }
+  const auto directory_sync = sync_directory(path.parent_path());
+  if (!directory_sync) {
+    return Result<std::unique_ptr<PagedFile>>::failure(
+        directory_sync.error());
+  }
+  return PagedFile::open(
+      path, kDefaultBufferPoolCapacity,
+      PageFileMode::kOpenExisting);
+}
+
+Result<OpenedRecords> open_records_file(
+    const std::filesystem::path& path,
+    const CollectionConfig& config) {
+  const auto temporary =
+      path.parent_path() /
+      std::string(kRecordsMigrationTemporaryFilename);
+  std::error_code error;
+  std::filesystem::remove(temporary, error);
+  if (error) {
+    return Result<OpenedRecords>::failure(
+        storage_error(
+            "failed to remove a temporary paged records file"));
+  }
+
+  auto physical = open_file(path, O_RDONLY);
+  if (!physical) {
+    return Result<OpenedRecords>::failure(physical.error());
+  }
+  std::array<std::byte, kPageMagic.size()> magic{};
+  auto magic_read =
+      read_at_most(physical.value().get(), magic, 0);
+  if (!magic_read) {
+    return Result<OpenedRecords>::failure(magic_read.error());
+  }
+  const bool paged_format =
+      magic_read.value() == magic.size() &&
+      std::ranges::equal(magic, kPageMagic);
+  if (paged_format) {
+    auto paged = PagedFile::open(
+        path, kDefaultBufferPoolCapacity,
+        PageFileMode::kOpenExisting);
+    if (!paged) {
+      return Result<OpenedRecords>::failure(paged.error());
+    }
+    auto mutations =
+        scan_paged_records_file(*paged.value(), config);
+    if (!mutations) {
+      return Result<OpenedRecords>::failure(mutations.error());
+    }
+    return Result<OpenedRecords>::success({
+        .file = std::move(paged).value(),
+        .mutations = std::move(mutations).value(),
+    });
+  }
+
+  auto mutations = scan_legacy_records_file(path, config);
+  if (!mutations) {
+    return Result<OpenedRecords>::failure(mutations.error());
+  }
+  auto paged =
+      migrate_legacy_records_file(path, config, mutations.value());
+  if (!paged) {
+    return Result<OpenedRecords>::failure(paged.error());
+  }
+  return Result<OpenedRecords>::success({
+      .file = std::move(paged).value(),
+      .mutations = std::move(mutations).value(),
+  });
 }
 
 struct WalScanResult {
@@ -773,7 +995,7 @@ bool mutations_equal(const Mutation& left, const Mutation& right) {
          left.metadata == right.metadata;
 }
 
-Status recover_from_wal(const std::filesystem::path& directory,
+Status recover_from_wal(PagedFile& records,
                         const CollectionConfig& config,
                         std::vector<Mutation>& primary_mutations,
                         const WalScanResult& wal_scan) {
@@ -803,7 +1025,7 @@ Status recover_from_wal(const std::filesystem::path& directory,
     }
   }
 
-  const auto records_path = directory / kRecordsFilename;
+  bool appended = false;
   for (std::size_t index =
            static_cast<std::size_t>(primary_after_checkpoint);
        index < wal_scan.committed_mutations.size(); ++index) {
@@ -816,11 +1038,15 @@ Status recover_from_wal(const std::filesystem::path& directory,
     if (!frame) {
       return Status::failure(frame.error());
     }
-    const auto append_status = append_file(records_path, frame.value());
+    const auto append_status = records.append(frame.value());
     if (!append_status) {
       return append_status;
     }
     primary_mutations.push_back(mutation);
+    appended = true;
+  }
+  if (appended) {
+    return records.flush();
   }
   return Status::success();
 }
@@ -1003,17 +1229,21 @@ Result<std::vector<LoadedCollection>> StorageEngine::scan_collections() {
     if (!config) {
       return Result<std::vector<LoadedCollection>>::failure(config.error());
     }
-    auto mutations = scan_records_file(directory / kRecordsFilename, config.value());
-    if (!mutations) {
-      return Result<std::vector<LoadedCollection>>::failure(mutations.error());
+    auto records =
+        open_records_file(directory / kRecordsFilename, config.value());
+    if (!records) {
+      return Result<std::vector<LoadedCollection>>::failure(
+          records.error());
     }
-    if (mutations.value().size() >
+    if (records.value().mutations.size() >
         std::numeric_limits<std::uint64_t>::max()) {
       return Result<std::vector<LoadedCollection>>::failure(
           corruption("primary mutation count exceeds the WAL format"));
     }
     const auto wal_status = ensure_wal_exists(
-        directory, static_cast<std::uint64_t>(mutations.value().size()));
+        directory,
+        static_cast<std::uint64_t>(
+            records.value().mutations.size()));
     if (!wal_status) {
       return Result<std::vector<LoadedCollection>>::failure(
           wal_status.error());
@@ -1025,7 +1255,8 @@ Result<std::vector<LoadedCollection>> StorageEngine::scan_collections() {
           wal_scan.error());
     }
     const auto recovery_status = recover_from_wal(
-        directory, config.value(), mutations.value(), wal_scan.value());
+        *records.value().file, config.value(),
+        records.value().mutations, wal_scan.value());
     if (!recovery_status) {
       return Result<std::vector<LoadedCollection>>::failure(
           recovery_status.error());
@@ -1037,15 +1268,19 @@ Result<std::vector<LoadedCollection>> StorageEngine::scan_collections() {
     }
 
     const std::uint64_t next_sequence =
-        static_cast<std::uint64_t>(mutations.value().size()) + 1U;
+        static_cast<std::uint64_t>(
+            records.value().mutations.size()) +
+        1U;
     collections_.emplace(name,
                          CollectionState{.config = config.value(),
                                          .next_sequence = next_sequence,
                                          .next_lsn =
-                                             wal_scan.value().next_lsn});
+                                             wal_scan.value().next_lsn,
+                                         .records = std::move(
+                                             records.value().file)});
     loaded.push_back({
         .config = std::move(config).value(),
-        .mutations = std::move(mutations).value(),
+        .mutations = std::move(records.value().mutations),
         .index_snapshot = std::move(index_snapshot).value(),
         .final_mutation_sequence = next_sequence - 1U,
     });
@@ -1056,6 +1291,20 @@ Result<std::vector<LoadedCollection>> StorageEngine::scan_collections() {
 std::vector<LoadedCollection> StorageEngine::take_loaded_collections() {
   std::scoped_lock lock(mutex_);
   return std::exchange(loaded_collections_, {});
+}
+
+Result<BufferPoolMetrics> StorageEngine::record_cache_metrics(
+    std::string_view collection) const {
+  std::scoped_lock lock(mutex_);
+  const auto found = collections_.find(std::string(collection));
+  if (found == collections_.end()) {
+    return Result<BufferPoolMetrics>::failure(
+        {ErrorCode::kCollectionNotFound,
+         "collection '" + std::string(collection) +
+             "' was not found"});
+  }
+  return Result<BufferPoolMetrics>::success(
+      found->second.records->metrics());
 }
 
 Status StorageEngine::create_collection(const CollectionConfig& config) {
@@ -1101,13 +1350,28 @@ Status StorageEngine::create_collection(const CollectionConfig& config) {
     std::filesystem::remove_all(temporary_directory, error);
     return manifest_status;
   }
-  const auto file_header = encode_records_file_header();
-  const auto records_status =
-      write_new_file(temporary_directory / kRecordsFilename, file_header);
-  if (!records_status) {
+  auto records = PagedFile::open(
+      temporary_directory / kRecordsFilename,
+      kDefaultBufferPoolCapacity, PageFileMode::kCreateNew);
+  if (!records) {
     std::filesystem::remove_all(temporary_directory, error);
-    return records_status;
+    return Status::failure(records.error());
   }
+  const auto file_header = encode_records_file_header();
+  const auto records_append_status =
+      records.value()->append(file_header);
+  if (!records_append_status) {
+    records.value().reset();
+    std::filesystem::remove_all(temporary_directory, error);
+    return records_append_status;
+  }
+  const auto records_flush_status = records.value()->flush();
+  if (!records_flush_status) {
+    records.value().reset();
+    std::filesystem::remove_all(temporary_directory, error);
+    return records_flush_status;
+  }
+  records.value().reset();
   auto wal_contents = encode_checkpoint_wal(0, 1);
   if (!wal_contents) {
     std::filesystem::remove_all(temporary_directory, error);
@@ -1135,11 +1399,18 @@ Status StorageEngine::create_collection(const CollectionConfig& config) {
     return root_sync;
   }
 
+  auto published_records = PagedFile::open(
+      final_directory / kRecordsFilename,
+      kDefaultBufferPoolCapacity, PageFileMode::kOpenExisting);
+  if (!published_records) {
+    return Status::failure(published_records.error());
+  }
   collections_.emplace(
       config.name, CollectionState{
                        .config = config,
                        .next_sequence = 1,
                        .next_lsn = 2,
+                       .records = std::move(published_records).value(),
                    });
   return Status::success();
 }
@@ -1336,12 +1607,17 @@ Status StorageEngine::append_mutation(std::string_view collection, Mutation muta
     allow_clean_close_ = false;
     return wal_status;
   }
-  const auto primary_status =
-      append_file(directory / kRecordsFilename, frame.value());
+  const auto primary_status = state.records->append(frame.value());
   if (!primary_status) {
     failed_ = true;
     allow_clean_close_ = false;
     return primary_status;
+  }
+  const auto primary_flush_status = state.records->flush();
+  if (!primary_flush_status) {
+    failed_ = true;
+    allow_clean_close_ = false;
+    return primary_flush_status;
   }
   ++state.next_sequence;
   state.next_lsn += 2U;
@@ -1370,13 +1646,9 @@ Status StorageEngine::flush_locked() {
     return Status::failure(
         storage_error("storage engine requires restart after a write failure"));
   }
-  for (const auto& [name, state] : collections_) {
-    static_cast<void>(state);
-    auto file = open_file(data_directory_ / name / kRecordsFilename, O_RDONLY);
-    if (!file) {
-      return Status::failure(file.error());
-    }
-    const auto sync_status = sync_file(file.value().get());
+  for (auto& [name, state] : collections_) {
+    static_cast<void>(name);
+    const auto sync_status = state.records->flush();
     if (!sync_status) {
       return sync_status;
     }

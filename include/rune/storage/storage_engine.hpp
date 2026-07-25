@@ -14,6 +14,8 @@
 #include "rune/collection.hpp"
 #include "rune/metadata.hpp"
 #include "rune/result.hpp"
+#include "rune/storage/buffer_pool.hpp"
+#include "rune/storage/paged_file.hpp"
 #include "rune/storage/serializer.hpp"
 #include "rune/types.hpp"
 
@@ -67,12 +69,15 @@ class StorageEngine {
   [[nodiscard]] bool previous_shutdown_was_clean() const noexcept {
     return previous_shutdown_was_clean_;
   }
+  [[nodiscard]] Result<BufferPoolMetrics> record_cache_metrics(
+      std::string_view collection) const;
 
  private:
   struct CollectionState {
     CollectionConfig config;
     std::uint64_t next_sequence;
     std::uint64_t next_lsn;
+    std::unique_ptr<PagedFile> records;
   };
 
   StorageEngine(std::filesystem::path data_directory, bool previous_shutdown_was_clean);
@@ -89,7 +94,7 @@ class StorageEngine {
   bool closed_{false};
   bool failed_{false};
   bool allow_clean_close_{true};
-  std::mutex mutex_;
+  mutable std::mutex mutex_;
   std::unordered_map<std::string, CollectionState> collections_;
   std::vector<LoadedCollection> loaded_collections_;
 };
