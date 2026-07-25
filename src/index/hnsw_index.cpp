@@ -8,6 +8,7 @@
 #include <optional>
 #include <queue>
 #include <span>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -103,7 +104,8 @@ std::vector<IndexCandidate> HnswIndex::search_layer(
     return {};
   }
 
-  std::vector<std::uint8_t> visited(nodes_.size(), 0);
+  std::unordered_set<std::uint64_t> visited;
+  visited.reserve(std::min(nodes_.size(), std::max<std::size_t>(ef * 2U, 16U)));
   std::priority_queue<IndexCandidate, std::vector<IndexCandidate>,
                       NearestFirst>
       candidates;
@@ -117,7 +119,7 @@ std::vector<IndexCandidate> HnswIndex::search_layer(
   };
   candidates.push(initial);
   nearest.push(initial);
-  visited[record_index(entry)] = 1;
+  visited.insert(entry.value);
 
   while (!candidates.empty()) {
     const auto current = candidates.top();
@@ -132,12 +134,10 @@ std::vector<IndexCandidate> HnswIndex::search_layer(
       continue;
     }
     for (const InternalId neighbor : nodes_[current_index].neighbors[level]) {
-      const auto neighbor_index = record_index(neighbor);
-      assert(neighbor_index < nodes_.size());
-      if (visited[neighbor_index] != 0U) {
+      assert(record_index(neighbor) < nodes_.size());
+      if (!visited.insert(neighbor.value).second) {
         continue;
       }
-      visited[neighbor_index] = 1;
 
       IndexCandidate candidate{
           .internal_id = neighbor,
