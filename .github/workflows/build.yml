@@ -87,6 +87,57 @@ jobs:
         working-directory: clients/python
         run: pytest -m 'not integration'
 
+  system-benchmarks:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: |
+            clients/python/pyproject.toml
+            benchmarks/system/pyproject.toml
+
+      - name: install
+        run: python -m pip install -e ./clients/python -e './benchmarks/system[dev]'
+
+      - name: check harness
+        run: |
+          ruff format --check benchmarks/system
+          ruff check benchmarks/system
+          mypy benchmarks/system/src benchmarks/system/tests
+          pytest benchmarks/system/tests
+
+      - name: build release server
+        run: |
+          cmake --preset release \
+            -DBUILD_TESTING=OFF \
+            -DRUNE_BUILD_BENCHMARKS=OFF \
+            -DRUNE_WARNINGS_AS_ERRORS=ON
+          cmake --build --preset release --target rune --parallel
+
+      - name: run smoke profile
+        run: |
+          compiler="$(c++ --version | head -n 1)"
+          rune-bench run \
+            --profile benchmarks/system/profiles/smoke.json \
+            --rune-binary build/release/rune \
+            --output "$RUNNER_TEMP/rune-smoke.json" \
+            --repository . \
+            --build-type Release \
+            --compiler "$compiler"
+
+      - name: upload smoke artifact
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: rune-smoke-ubuntu
+          path: ${{ runner.temp }}/rune-smoke.json
+          if-no-files-found: ignore
+
   paper-search-demo:
     runs-on: ubuntu-latest
 
