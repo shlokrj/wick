@@ -12,6 +12,16 @@
 *.profdata
 compile_commands.json
 
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+.venv/
+dist/
+
 # editors and operating systems
 .DS_Store
 .idea/
