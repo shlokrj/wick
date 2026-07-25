@@ -11,6 +11,10 @@ namespace rune::storage {
 
 using PageId = std::uint64_t;
 
+inline constexpr std::array<std::byte, 8> kPageMagic{
+    std::byte{'R'}, std::byte{'U'}, std::byte{'N'}, std::byte{'E'},
+    std::byte{'P'}, std::byte{'A'}, std::byte{'G'}, std::byte{'E'},
+};
 inline constexpr std::uint16_t kPageFormatVersion = 1;
 inline constexpr std::size_t kPageSize = 16U << 10U;
 inline constexpr std::size_t kPageHeaderBytes = 32;

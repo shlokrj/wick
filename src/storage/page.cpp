@@ -15,11 +15,6 @@
 namespace rune::storage {
 namespace {
 
-constexpr std::array<std::byte, 8> kPageMagic{
-    std::byte{'R'}, std::byte{'U'}, std::byte{'N'}, std::byte{'E'},
-    std::byte{'P'}, std::byte{'A'}, std::byte{'G'}, std::byte{'E'},
-};
-
 void write_u16(std::span<std::byte> output, std::size_t offset,
                std::uint16_t value) {
   output[offset] = static_cast<std::byte>(value & 0xFFU);

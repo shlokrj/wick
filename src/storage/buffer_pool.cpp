@@ -241,6 +241,37 @@ Status BufferPool::flush_all() {
   return manager_->flush();
 }
 
+Status BufferPool::truncate_pages(std::size_t page_count) {
+  std::scoped_lock lock(mutex_);
+  if (page_count > manager_->page_count()) {
+    return Status::failure(
+        {ErrorCode::kInvalidArgument,
+         "cannot grow a buffer pool file by truncating it"});
+  }
+  for (const auto& [page_id, frame_index] : page_table_) {
+    if (page_id >= page_count && frames_[frame_index].pin_count != 0) {
+      return Status::failure(
+          {ErrorCode::kStorageError,
+           "cannot truncate a page that is currently pinned"});
+    }
+  }
+  for (auto iterator = page_table_.begin();
+       iterator != page_table_.end();) {
+    if (iterator->first < page_count) {
+      ++iterator;
+      continue;
+    }
+    Frame& frame = frames_[iterator->second];
+    frame.page.reset();
+    frame.pin_count = 0;
+    frame.dirty = false;
+    frame.referenced = false;
+    ++frame.generation;
+    iterator = page_table_.erase(iterator);
+  }
+  return manager_->truncate_pages(page_count);
+}
+
 BufferPoolMetrics BufferPool::metrics() const {
   std::scoped_lock lock(mutex_);
   return metrics_;

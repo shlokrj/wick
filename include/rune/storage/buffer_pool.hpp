@@ -80,6 +80,7 @@ class BufferPool {
   [[nodiscard]] Result<PinnedPage> new_page();
   [[nodiscard]] Status flush_page(PageId page_id);
   [[nodiscard]] Status flush_all();
+  [[nodiscard]] Status truncate_pages(std::size_t page_count);
 
   [[nodiscard]] BufferPoolMetrics metrics() const;
   void reset_metrics();

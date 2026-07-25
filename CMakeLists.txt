@@ -40,6 +40,7 @@ add_library(
     src/service/rune_service.cpp
     src/storage/page.cpp
     src/storage/page_manager.cpp
+    src/storage/paged_file.cpp
     src/storage/serializer.cpp
     src/storage/storage_engine.cpp
     src/vector/distance.cpp
@@ -105,6 +106,7 @@ if(BUILD_TESTING)
     tests/storage/buffer_pool_test.cpp
     tests/storage/page_test.cpp
     tests/storage/page_manager_test.cpp
+    tests/storage/paged_file_test.cpp
     tests/storage/serializer_test.cpp
     tests/storage/storage_engine_test.cpp
     tests/validation_test.cpp
