@@ -8,8 +8,9 @@
 
 namespace rune::api {
 
-inline constexpr std::size_t kMaxRequestBytes = 1U << 20U;
+inline constexpr std::size_t kMaxRequestBytes = 8U << 20U;
 inline constexpr std::size_t kMaxApiTopK = 1'000;
+inline constexpr std::size_t kMaxApiBatchRecords = 256;
 
 class HttpServer {
  public:

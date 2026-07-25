@@ -187,6 +187,63 @@ TEST_F(HttpApiTest, SupportsRecordLifecycleAndDuplicateErrors) {
   EXPECT_EQ(parse_body(missing)["error"]["code"], "RECORD_NOT_FOUND");
 }
 
+TEST_F(HttpApiTest, InsertsValidatedRecordBatches) {
+  auto http = client();
+  ASSERT_TRUE(create_collection(http, "points", 2, "euclidean"));
+  const Json request{
+      {"records",
+       {
+           {{"id", "point-1"},
+            {"vector", {1.0, 2.0}},
+            {"metadata", {{"group", "one"}}}},
+           {{"id", "point-2"},
+            {"vector", {3.0, 4.0}},
+            {"metadata", {{"group", "two"}}}},
+       }},
+  };
+
+  const auto inserted = http.Post(
+      "/v1/collections/points/records/batch", request.dump(),
+      "application/json");
+
+  ASSERT_TRUE(inserted);
+  ASSERT_EQ(inserted->status, 201);
+  const Json body = parse_body(inserted);
+  ASSERT_EQ(body["records"].size(), 2U);
+  EXPECT_EQ(body["records"][0]["id"], "point-1");
+  EXPECT_EQ(body["records"][0]["internal_id"], 0);
+  EXPECT_EQ(body["records"][1]["id"], "point-2");
+  EXPECT_EQ(body["records"][1]["internal_id"], 1);
+
+  const auto retrieved =
+      http.Get("/v1/collections/points/records/point-2");
+  ASSERT_TRUE(retrieved);
+  EXPECT_EQ(parse_body(retrieved)["record"]["metadata"]["group"], "two");
+}
+
+TEST_F(HttpApiTest, RejectsDuplicateIdsWithinARecordBatch) {
+  auto http = client();
+  ASSERT_TRUE(create_collection(http, "points", 2, "euclidean"));
+  const Json request{
+      {"records",
+       {
+           {{"id", "same"}, {"vector", {1.0, 2.0}}},
+           {{"id", "same"}, {"vector", {3.0, 4.0}}},
+       }},
+  };
+
+  const auto inserted = http.Post(
+      "/v1/collections/points/records/batch", request.dump(),
+      "application/json");
+
+  ASSERT_TRUE(inserted);
+  EXPECT_EQ(inserted->status, 422);
+  EXPECT_EQ(parse_body(inserted)["error"]["code"], "INVALID_ARGUMENT");
+  const auto collection = http.Get("/v1/collections/points");
+  ASSERT_TRUE(collection);
+  EXPECT_EQ(parse_body(collection)["collection"]["active_records"], 0);
+}
+
 TEST_F(HttpApiTest, FiltersSearchAndOptionallyReturnsMetadata) {
   auto http = client();
   ASSERT_TRUE(create_collection(http, "papers", 2, "euclidean"));

@@ -17,6 +17,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -377,6 +378,46 @@ Json record_json(const Record& record) {
   };
 }
 
+struct InsertInput {
+  std::string id;
+  std::vector<float> vector;
+  Metadata metadata;
+};
+
+Result<InsertInput> parse_insert_input(const Json& body) {
+  if (!body.is_object()) {
+    return Result<InsertInput>::failure(
+        {ErrorCode::kInvalidArgument, "record must be a JSON object"});
+  }
+  constexpr std::array<std::string_view, 3> kAllowedFields{
+      "id", "vector", "metadata"};
+  const auto fields_status = reject_unknown_fields(body, kAllowedFields);
+  if (!fields_status) {
+    return Result<InsertInput>::failure(fields_status.error());
+  }
+  auto id = required_string(body, "id");
+  if (!id) {
+    return Result<InsertInput>::failure(id.error());
+  }
+  auto vector = required_vector(body);
+  if (!vector) {
+    return Result<InsertInput>::failure(vector.error());
+  }
+  Metadata metadata;
+  if (const auto iterator = body.find("metadata"); iterator != body.end()) {
+    auto parsed_metadata = parse_metadata_json(*iterator);
+    if (!parsed_metadata) {
+      return Result<InsertInput>::failure(parsed_metadata.error());
+    }
+    metadata = std::move(parsed_metadata).value();
+  }
+  return Result<InsertInput>::success({
+      .id = std::move(id).value(),
+      .vector = std::move(vector).value(),
+      .metadata = std::move(metadata),
+  });
+}
+
 void create_collection(RuneService& service, const httplib::Request& request,
                        httplib::Response& response) {
   auto body = parse_object(request, response);
@@ -433,42 +474,96 @@ void insert_record(RuneService& service, std::string_view collection,
   if (!body) {
     return;
   }
-  constexpr std::array<std::string_view, 3> kAllowedFields{
-      "id", "vector", "metadata"};
-  const auto fields_status = reject_unknown_fields(*body, kAllowedFields);
-  if (!fields_status) {
-    respond_error(response, fields_status.error());
+  auto input = parse_insert_input(*body);
+  if (!input) {
+    respond_error(response, input.error());
     return;
   }
-  auto id = required_string(*body, "id");
-  if (!id) {
-    respond_error(response, id.error());
-    return;
-  }
-  auto vector = required_vector(*body);
-  if (!vector) {
-    respond_error(response, vector.error());
-    return;
-  }
-  Metadata metadata;
-  if (const auto iterator = body->find("metadata"); iterator != body->end()) {
-    auto parsed_metadata = parse_metadata_json(*iterator);
-    if (!parsed_metadata) {
-      respond_error(response, parsed_metadata.error());
-      return;
-    }
-    metadata = std::move(parsed_metadata).value();
-  }
-
+  auto record = std::move(input).value();
+  const std::string id = record.id;
   const auto inserted = service.insert(
-      collection, std::move(id).value(), std::move(vector).value(),
-      std::move(metadata));
+      collection, std::move(record.id), std::move(record.vector),
+      std::move(record.metadata));
   if (!inserted) {
     respond_error(response, inserted.error());
     return;
   }
   respond_json(response, httplib::StatusCode::Created_201,
-               {{"id", (*body)["id"]}, {"internal_id", inserted.value().value}});
+               {{"id", id}, {"internal_id", inserted.value().value}});
+}
+
+void insert_batch(RuneService& service, std::string_view collection,
+                  const httplib::Request& request,
+                  httplib::Response& response) {
+  auto body = parse_object(request, response);
+  if (!body) {
+    return;
+  }
+  constexpr std::array<std::string_view, 1> kAllowedFields{"records"};
+  const auto fields_status = reject_unknown_fields(*body, kAllowedFields);
+  if (!fields_status) {
+    respond_error(response, fields_status.error());
+    return;
+  }
+  const auto records = body->find("records");
+  if (records == body->end() || !records->is_array()) {
+    respond_error(
+        response,
+        {ErrorCode::kInvalidArgument, "field 'records' must be an array"});
+    return;
+  }
+  if (records->empty() || records->size() > kMaxApiBatchRecords) {
+    respond_error(
+        response,
+        {ErrorCode::kInvalidArgument,
+         "records must contain between 1 and " +
+             std::to_string(kMaxApiBatchRecords) + " items"});
+    return;
+  }
+
+  std::vector<InsertInput> inputs;
+  inputs.reserve(records->size());
+  std::unordered_set<std::string> ids;
+  ids.reserve(records->size());
+  for (std::size_t index = 0; index < records->size(); ++index) {
+    auto input = parse_insert_input((*records)[index]);
+    if (!input) {
+      auto error = input.error();
+      error.message =
+          "record at index " + std::to_string(index) + ": " + error.message;
+      respond_error(response, error);
+      return;
+    }
+    if (!ids.insert(input.value().id).second) {
+      respond_error(
+          response,
+          {ErrorCode::kInvalidArgument,
+           "record IDs must be unique within a batch"});
+      return;
+    }
+    inputs.push_back(std::move(input).value());
+  }
+
+  Json inserted_records = Json::array();
+  for (auto& input : inputs) {
+    const std::string id = input.id;
+    const auto inserted =
+        service.insert(collection, std::move(input.id),
+                       std::move(input.vector), std::move(input.metadata));
+    if (!inserted) {
+      respond_json(
+          response, status_for_error(inserted.error().code),
+          {{"error",
+            {{"code", to_string(inserted.error().code)},
+             {"message", inserted.error().message}}},
+           {"inserted", std::move(inserted_records)}});
+      return;
+    }
+    inserted_records.push_back(
+        {{"id", id}, {"internal_id", inserted.value().value}});
+  }
+  respond_json(response, httplib::StatusCode::Created_201,
+               {{"records", std::move(inserted_records)}});
 }
 
 void get_record(const RuneService& service, std::string_view collection, std::string_view id,
@@ -661,6 +756,12 @@ class HttpServer::Impl {
     server_.Post("/v1/collections/:collection/records",
                  [this](const httplib::Request& request, httplib::Response& response) {
                    insert_record(service_, request.path_params.at("collection"), request, response);
+                 });
+    server_.Post("/v1/collections/:collection/records/batch",
+                 [this](const httplib::Request& request,
+                        httplib::Response& response) {
+                   insert_batch(service_, request.path_params.at("collection"),
+                                request, response);
                  });
     server_.Get("/v1/collections/:collection/records/:id",
                 [this](const httplib::Request& request, httplib::Response& response) {
