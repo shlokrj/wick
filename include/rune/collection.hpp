@@ -85,6 +85,8 @@ class Collection {
       std::uint64_t expected_mutation_sequence);
   [[nodiscard]] Result<std::vector<std::byte>> serialize_index(
       std::uint64_t mutation_sequence) const;
+  [[nodiscard]] std::vector<Record> active_records() const;
+  [[nodiscard]] Result<Collection> compacted() const;
 
   [[nodiscard]] Result<std::vector<SearchResult>> search(std::span<const float> query,
                                                           std::size_t top_k,
@@ -98,6 +100,15 @@ class Collection {
   [[nodiscard]] const CollectionConfig& config() const noexcept { return config_; }
   [[nodiscard]] std::size_t active_size() const noexcept { return active_size_; }
   [[nodiscard]] std::size_t allocated_size() const noexcept { return records_.size(); }
+  [[nodiscard]] std::size_t tombstone_size() const noexcept {
+    return records_.size() - active_size_;
+  }
+  [[nodiscard]] double tombstone_ratio() const noexcept {
+    return records_.empty()
+               ? 0.0
+               : static_cast<double>(tombstone_size()) /
+                     static_cast<double>(records_.size());
+  }
   [[nodiscard]] IndexRecoveryState index_recovery_state() const noexcept {
     return index_recovery_state_;
   }

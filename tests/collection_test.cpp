@@ -198,6 +198,69 @@ TEST(CollectionTest, LogicalDeleteHidesRecordFromReadsAndSearch) {
   EXPECT_EQ(collection.allocated_size(), 2U);
 }
 
+TEST(CollectionTest, CompactsActiveRecordsAndRebuildsDenseIds) {
+  auto created = Collection::create(
+      CollectionConfig{
+          .name = "papers",
+          .dimensions = 2,
+          .metric = DistanceMetric::kEuclidean,
+          .index =
+              {
+                  .type = rune::index::IndexType::kHnsw,
+                  .hnsw =
+                      {
+                          .m = 4,
+                          .ef_construction = 16,
+                          .ef_search = 8,
+                          .seed = 77,
+                      },
+              },
+      });
+  ASSERT_TRUE(created);
+  auto collection = std::move(created).value();
+  constexpr std::array<float, 2> kFirst{0.0F, 0.0F};
+  constexpr std::array<float, 2> kDeleted{1.0F, 0.0F};
+  constexpr std::array<float, 2> kLast{2.0F, 0.0F};
+  ASSERT_TRUE(collection.insert(
+      "first", kFirst,
+      rune::Metadata{{"position", std::int64_t{1}}}));
+  ASSERT_TRUE(collection.insert("deleted", kDeleted));
+  ASSERT_TRUE(collection.insert(
+      "last", kLast,
+      rune::Metadata{{"position", std::int64_t{3}}}));
+  ASSERT_TRUE(collection.remove("deleted"));
+  EXPECT_EQ(collection.tombstone_size(), 1U);
+  EXPECT_DOUBLE_EQ(collection.tombstone_ratio(), 1.0 / 3.0);
+
+  const auto active = collection.active_records();
+  auto compacted = collection.compacted();
+
+  ASSERT_EQ(active.size(), 2U);
+  EXPECT_EQ(active[0].external_id, "first");
+  EXPECT_EQ(active[1].external_id, "last");
+  ASSERT_TRUE(compacted);
+  EXPECT_EQ(compacted.value().active_size(), 2U);
+  EXPECT_EQ(compacted.value().allocated_size(), 2U);
+  EXPECT_EQ(compacted.value().tombstone_size(), 0U);
+  EXPECT_DOUBLE_EQ(compacted.value().tombstone_ratio(), 0.0);
+  auto first = compacted.value().get("first");
+  auto last = compacted.value().get("last");
+  ASSERT_TRUE(first);
+  ASSERT_TRUE(last);
+  EXPECT_EQ(first.value().internal_id.value, 0U);
+  EXPECT_EQ(last.value().internal_id.value, 1U);
+  EXPECT_EQ(std::get<std::int64_t>(
+                last.value().metadata.at("position")),
+            3);
+
+  auto searched = compacted.value().search(kLast, 2);
+  ASSERT_TRUE(searched);
+  ASSERT_EQ(searched.value().size(), 2U);
+  EXPECT_EQ(searched.value()[0].external_id, "last");
+  EXPECT_DOUBLE_EQ(searched.value()[0].distance, 0.0);
+  EXPECT_TRUE(compacted.value().insert("deleted", kDeleted));
+}
+
 TEST(CollectionTest, ExactSearchMaintainsBoundedSortedTopKWithStableTies) {
   auto created = Collection::create(
       CollectionConfig{.name = "numbers", .dimensions = 1,

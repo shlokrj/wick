@@ -292,6 +292,37 @@ Result<std::vector<std::byte>> Collection::serialize_index(
   return index_->serialize(mutation_sequence);
 }
 
+std::vector<Record> Collection::active_records() const {
+  std::vector<Record> active;
+  active.reserve(active_size_);
+  for (const auto& record : records_) {
+    if (!record.deleted) {
+      active.push_back(record);
+    }
+  }
+  return active;
+}
+
+Result<Collection> Collection::compacted() const {
+  auto created = Collection::create(config_);
+  if (!created) {
+    return created;
+  }
+  Collection compacted = std::move(created).value();
+  for (const auto& record : records_) {
+    if (record.deleted) {
+      continue;
+    }
+    auto inserted = compacted.insert(
+        record.external_id, record.vector, record.metadata,
+        record.created_at);
+    if (!inserted) {
+      return Result<Collection>::failure(inserted.error());
+    }
+  }
+  return Result<Collection>::success(std::move(compacted));
+}
+
 Result<std::vector<SearchResult>> Collection::search(std::span<const float> query,
                                                      std::size_t top_k,
                                                      const FilterExpression* filter,
