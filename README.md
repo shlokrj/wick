@@ -8,11 +8,14 @@ wrapping another vector database.
 
 ## Tech stack
 
-- C++20 and the standard library
-- CMake
-- cpp-httplib
-- nlohmann/json
-- GoogleTest
-- Custom append-only binary storage, redo WAL, and HNSW index formats
-- AddressSanitizer and UndefinedBehaviorSanitizer
-- GitHub Actions on macOS and Ubuntu
+| Area | Technology |
+| --- | --- |
+| Core | C++20 and the standard library |
+| Build system | CMake |
+| HTTP API | cpp-httplib |
+| JSON | nlohmann/json |
+| Testing | GoogleTest |
+| Storage | Custom append-only binary storage and redo WAL |
+| Vector search | Exact scan and custom HNSW |
+| Runtime checks | AddressSanitizer and UndefinedBehaviorSanitizer |
+| Continuous integration | GitHub Actions on macOS and Ubuntu |
