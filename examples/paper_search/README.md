@@ -2,8 +2,9 @@
 
 This example turns a natural-language research question into a normalized text
 embedding, searches it against Rune's cosine HNSW index, and displays ranked
-papers with metadata filters and latency. The included 18-paper corpus is
-original synthetic demo data, not a copy of published abstracts.
+papers with metadata filters and latency. It includes an original 18-paper
+fixture for a fast first run and a reproducible path to 100,000 real public
+arXiv paper records.
 
 Rune is the database and retrieval engine in this stack. The Python service
 only generates embeddings, while the Next.js server route translates a browser
@@ -15,6 +16,8 @@ browser -> Next.js /api/search -> embedding service
 
 papers.json -> ingestion command -> embedding service
                                 -> Rune Python SDK -> Rune
+
+catalog.json ---------------------------> Next.js /api/status
 ```
 
 ## Quick start with Docker
@@ -88,9 +91,64 @@ To use a different Rune binary or Python environment:
 RUNE_BIN=/path/to/rune PYTHON_BIN=/path/to/python ./run_demo.sh
 ```
 
+## Use 100,000 public papers
+
+arXiv publishes a weekly metadata snapshot through its official
+[Kaggle dataset](https://www.kaggle.com/datasets/Cornell-University/arxiv).
+The descriptive metadata is CC0 and includes titles, abstracts, authors,
+identifiers, and classifications. Rune stores only that metadata and links
+results back to the arXiv abstract page.
+
+Install the Kaggle CLI in the demo environment and download the snapshot:
+
+```console
+.venv/bin/python -m pip install 'kaggle>=1.8,<2'
+.venv/bin/kaggle datasets download \
+  -d Cornell-University/arxiv \
+  -f arxiv-metadata-oai-snapshot.json \
+  -p .demo-data
+```
+
+Build a current 100,000-paper computer-science corpus and its UI catalog:
+
+```console
+.venv/bin/python -m ingestion.snapshot \
+  .demo-data/arxiv-metadata-oai-snapshot.json \
+  --limit 100000
+```
+
+Start the full local search:
+
+```console
+PAPER_CORPUS_PATH=.demo-data/arxiv-papers.json \
+PAPER_CATALOG_PATH=.demo-data/arxiv-catalog.json \
+./run_demo.sh
+```
+
+The first run embeds and indexes all records, and prints progress every 1,000
+papers. Later runs can reuse the persistent Rune data:
+
+```console
+PAPER_CORPUS_PATH=.demo-data/arxiv-papers.json \
+PAPER_CATALOG_PATH=.demo-data/arxiv-catalog.json \
+PAPER_SKIP_INGEST=1 \
+./run_demo.sh
+```
+
+For a smaller fresh subset, the API harvester uses arXiv's public Atom API,
+keeps one connection, and enforces the required three-second request interval:
+
+```console
+.venv/bin/python -m ingestion.arxiv --limit 5000
+```
+
+The full snapshot is the recommended bulk path. See the official
+[arXiv API terms](https://info.arxiv.org/help/api/tou.html) for metadata reuse
+and rate-limit details.
+
 ## Try the retrieval
 
-The initial question is:
+The bundled fixture starts with:
 
 > How does animal orientation affect image-based weight estimation?
 
@@ -99,9 +157,17 @@ orientation correction. Filter the same question to `Aquaculture vision`,
 2024, or `Rune demo proceedings` to see Rune metadata predicates applied
 before the final ranking.
 
+The public corpus starts with:
+
+> How do language models retrieve and reason over scientific knowledge?
+
+Its result titles open the original arXiv abstract pages. Counts and filters
+come from the loaded catalog, so the interface always reflects the records
+that Rune is actually serving.
+
 Every result shows cosine similarity, title, abstract, authors, field, source,
-and year. The left rail separates model latency, Rune's own reported search
-time, and end-to-end request time.
+and year. The results header separates model latency, Rune's own reported
+search time, and end-to-end request time.
 
 ## Components
 
@@ -121,8 +187,9 @@ The embedding API exposes:
 | `POST` | `/embed/batch` | Up to 64 document or query vectors |
 
 Text is capped at 8,192 characters. The UI route accepts queries between 2 and
-1,000 characters, returns at most 20 results, and restricts filters to values
-present in the bundled corpus.
+1,000 characters, returns at most 20 results, and validates bounded year,
+field, and source filters. The browser choices come from the active corpus
+catalog.
 
 ## Development checks
 
@@ -159,5 +226,7 @@ Transformer.
   `--reset`; this deletes only `papers`.
 - The first embedding startup is slower because it downloads and initializes
   the model. Later runs reuse the local cache.
-- The corpus is intentionally small. It demonstrates integration and
-  relevance, not benchmark-quality retrieval evaluation.
+- The bundled corpus is intentionally small so the default integration check
+  stays fast. Use the snapshot workflow for a real 100,000-paper search.
+- If a large corpus was already indexed, set `PAPER_SKIP_INGEST=1` so the
+  launcher reuses it instead of rebuilding the collection.
