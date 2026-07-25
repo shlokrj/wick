@@ -135,6 +135,15 @@ void overwrite_binary_file(const std::filesystem::path& path,
   ASSERT_TRUE(file);
 }
 
+void copy_directory(const std::filesystem::path& source,
+                    const std::filesystem::path& destination) {
+  std::error_code error;
+  std::filesystem::copy(
+      source, destination,
+      std::filesystem::copy_options::recursive, error);
+  ASSERT_FALSE(error);
+}
+
 rune::wal::LogRecord read_checkpoint(
     const std::filesystem::path& path) {
   const auto bytes = read_binary_file(path);
@@ -426,6 +435,74 @@ TEST_F(StorageEngineTest, EstimatesCompactedPrimaryStorageExactly) {
                 stats.value().compacted_physical_bytes);
   EXPECT_EQ(stats.value().compacted_physical_bytes,
             rune::storage::kPageSize);
+}
+
+TEST_F(StorageEngineTest, CompactsRecordsWalAndHnswSnapshotAtomically) {
+  auto hnsw = config();
+  hnsw.index = {
+      .type = rune::index::IndexType::kHnsw,
+      .hnsw =
+          {
+              .m = 4,
+              .ef_construction = 16,
+              .ef_search = 8,
+              .seed = 90210,
+          },
+  };
+  auto opened = rune::storage::StorageEngine::open(data_directory_);
+  ASSERT_TRUE(opened);
+  ASSERT_TRUE(opened.value()->create_collection(hnsw));
+  const std::string payload(4'000, 'x');
+  const auto created_at = std::chrono::system_clock::time_point{
+      std::chrono::milliseconds{1'700'000'000'000}};
+  for (std::size_t index = 0; index < 10; ++index) {
+    ASSERT_TRUE(opened.value()->append_insert(
+        "documents", "record-" + std::to_string(index),
+        std::vector<float>{1.0F, static_cast<float>(index), 0.0F},
+        rune::Metadata{{"payload", payload}}, created_at));
+  }
+  for (std::size_t index = 0; index < 9; ++index) {
+    ASSERT_TRUE(opened.value()->append_delete(
+        "documents", "record-" + std::to_string(index)));
+  }
+  auto rebuilt = rune::Collection::create(hnsw);
+  ASSERT_TRUE(rebuilt);
+  ASSERT_TRUE(rebuilt.value().insert(
+      "record-9", std::vector<float>{1.0F, 9.0F, 0.0F},
+      rune::Metadata{{"payload", payload}}, created_at));
+  const auto active = rebuilt.value().active_records();
+
+  auto compacted = opened.value()->compact_collection(
+      "documents", active, rebuilt.value());
+
+  ASSERT_TRUE(compacted);
+  EXPECT_GT(compacted.value().primary_bytes_before,
+            compacted.value().primary_bytes_after);
+  EXPECT_EQ(compacted.value().primary_bytes_after,
+            rune::storage::kPageSize);
+  EXPECT_EQ(compacted.value().primary_bytes_reclaimed,
+            compacted.value().primary_bytes_before -
+                compacted.value().primary_bytes_after);
+  EXPECT_TRUE(std::filesystem::exists(
+      data_directory_ / "documents" /
+      std::string(rune::storage::kIndexSnapshotFilename)));
+  const auto checkpoint = read_checkpoint(wal_path());
+  EXPECT_EQ(checkpoint.mutation_sequence, 1U);
+  ASSERT_TRUE(opened.value()->append_insert(
+      "documents", "record-10",
+      std::vector<float>{1.0F, 10.0F, 0.0F}, {}, created_at));
+  ASSERT_TRUE(opened.value()->close());
+  opened.value().reset();
+
+  auto reopened = rune::storage::StorageEngine::open(data_directory_);
+  ASSERT_TRUE(reopened);
+  const auto loaded = reopened.value()->take_loaded_collections();
+  ASSERT_EQ(loaded.size(), 1U);
+  ASSERT_EQ(loaded[0].mutations.size(), 2U);
+  EXPECT_EQ(loaded[0].mutations[0].external_id, "record-9");
+  EXPECT_EQ(loaded[0].mutations[0].sequence, 1U);
+  EXPECT_EQ(loaded[0].mutations[1].external_id, "record-10");
+  EXPECT_EQ(loaded[0].mutations[1].sequence, 2U);
 }
 
 TEST_F(StorageEngineTest, RedoesCommittedInsertAndRemainsIdempotent) {
@@ -855,6 +932,95 @@ TEST_F(StorageEngineTest, DeletesCollectionStorageDurably) {
 
   ASSERT_TRUE(reopened);
   EXPECT_TRUE(reopened.value()->take_loaded_collections().empty());
+}
+
+TEST_F(StorageEngineTest, RemovesIncompleteCompactionBuildAtStartup) {
+  auto opened = rune::storage::StorageEngine::open(data_directory_);
+  ASSERT_TRUE(opened);
+  ASSERT_TRUE(opened.value()->create_collection(config()));
+  ASSERT_TRUE(opened.value()->append_insert(
+      "documents", "kept",
+      std::vector<float>{1.0F, 0.0F, 0.0F}));
+  ASSERT_TRUE(opened.value()->close());
+  opened.value().reset();
+  const auto building =
+      data_directory_ /
+      (std::string(rune::storage::kCompactionBuildingPrefix) +
+       "documents");
+  copy_directory(data_directory_ / "documents", building);
+  ASSERT_TRUE(std::filesystem::remove(building / "records.dat"));
+
+  auto recovered =
+      rune::storage::StorageEngine::open(data_directory_);
+
+  ASSERT_TRUE(recovered);
+  ASSERT_FALSE(std::filesystem::exists(building));
+  const auto loaded = recovered.value()->take_loaded_collections();
+  ASSERT_EQ(loaded.size(), 1U);
+  ASSERT_EQ(loaded[0].mutations.size(), 1U);
+  EXPECT_EQ(loaded[0].mutations[0].external_id, "kept");
+}
+
+TEST_F(StorageEngineTest, RestoresCompactionBackupAtStartup) {
+  auto opened = rune::storage::StorageEngine::open(data_directory_);
+  ASSERT_TRUE(opened);
+  ASSERT_TRUE(opened.value()->create_collection(config()));
+  ASSERT_TRUE(opened.value()->append_insert(
+      "documents", "restored",
+      std::vector<float>{1.0F, 0.0F, 0.0F}));
+  ASSERT_TRUE(opened.value()->close());
+  opened.value().reset();
+  const auto backup =
+      data_directory_ /
+      (std::string(rune::storage::kCompactionBackupPrefix) +
+       "documents");
+  std::filesystem::rename(data_directory_ / "documents", backup);
+
+  auto recovered =
+      rune::storage::StorageEngine::open(data_directory_);
+
+  ASSERT_TRUE(recovered);
+  ASSERT_TRUE(std::filesystem::exists(
+      data_directory_ / "documents"));
+  ASSERT_FALSE(std::filesystem::exists(backup));
+  const auto loaded = recovered.value()->take_loaded_collections();
+  ASSERT_EQ(loaded.size(), 1U);
+  ASSERT_EQ(loaded[0].mutations.size(), 1U);
+  EXPECT_EQ(loaded[0].mutations[0].external_id, "restored");
+}
+
+TEST_F(StorageEngineTest, PromotesReadyCompactionAtStartup) {
+  auto opened = rune::storage::StorageEngine::open(data_directory_);
+  ASSERT_TRUE(opened);
+  ASSERT_TRUE(opened.value()->create_collection(config()));
+  ASSERT_TRUE(opened.value()->append_insert(
+      "documents", "promoted",
+      std::vector<float>{1.0F, 0.0F, 0.0F}));
+  ASSERT_TRUE(opened.value()->close());
+  opened.value().reset();
+  const auto final = data_directory_ / "documents";
+  const auto ready =
+      data_directory_ /
+      (std::string(rune::storage::kCompactionReadyPrefix) +
+       "documents");
+  const auto backup =
+      data_directory_ /
+      (std::string(rune::storage::kCompactionBackupPrefix) +
+       "documents");
+  copy_directory(final, ready);
+  std::filesystem::rename(final, backup);
+
+  auto recovered =
+      rune::storage::StorageEngine::open(data_directory_);
+
+  ASSERT_TRUE(recovered);
+  ASSERT_TRUE(std::filesystem::exists(final));
+  ASSERT_FALSE(std::filesystem::exists(ready));
+  ASSERT_FALSE(std::filesystem::exists(backup));
+  const auto loaded = recovered.value()->take_loaded_collections();
+  ASSERT_EQ(loaded.size(), 1U);
+  ASSERT_EQ(loaded[0].mutations.size(), 1U);
+  EXPECT_EQ(loaded[0].mutations[0].external_id, "promoted");
 }
 
 TEST_F(StorageEngineTest, ReportsAnAbsentCleanShutdownMarker) {

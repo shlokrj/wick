@@ -28,6 +28,12 @@ inline constexpr std::string_view kIndexSnapshotTemporaryFilename =
     ".index.bin.tmp";
 inline constexpr std::string_view kWalFilename = "wal.log";
 inline constexpr std::string_view kWalTemporaryFilename = ".wal.log.tmp";
+inline constexpr std::string_view kCompactionBuildingPrefix =
+    ".compaction-building-";
+inline constexpr std::string_view kCompactionReadyPrefix =
+    ".compaction-ready-";
+inline constexpr std::string_view kCompactionBackupPrefix =
+    ".compaction-backup-";
 
 struct LoadedCollection {
   CollectionConfig config;
@@ -42,6 +48,12 @@ struct StorageMaintenanceStats {
   std::uint64_t compacted_logical_bytes;
   std::uint64_t compacted_physical_bytes;
   std::uint64_t reclaimable_physical_bytes;
+};
+
+struct StorageCompactionResult {
+  std::uint64_t primary_bytes_before;
+  std::uint64_t primary_bytes_after;
+  std::uint64_t primary_bytes_reclaimed;
 };
 
 class StorageEngine {
@@ -83,6 +95,10 @@ class StorageEngine {
   [[nodiscard]] Result<StorageMaintenanceStats> maintenance_stats(
       std::string_view collection,
       std::span<const Record> active_records) const;
+  [[nodiscard]] Result<StorageCompactionResult> compact_collection(
+      std::string_view collection,
+      std::span<const Record> active_records,
+      const Collection& compacted_collection);
 
  private:
   struct CollectionState {

@@ -1144,6 +1144,178 @@ bool has_temporary_prefix(std::string_view name) {
   return name.starts_with(".creating-") || name.starts_with(".deleted-");
 }
 
+struct CompactionArtifacts {
+  bool building{false};
+  bool ready{false};
+  bool backup{false};
+};
+
+bool valid_compaction_collection_name(std::string_view name) {
+  if (name.empty() || name.size() > kMaxCollectionNameBytes) {
+    return false;
+  }
+  return std::ranges::all_of(name, [](char character) {
+    return (character >= 'a' && character <= 'z') ||
+           (character >= '0' && character <= '9') ||
+           character == '_' || character == '-';
+  });
+}
+
+Result<std::pair<std::string, int>> parse_compaction_artifact(
+    std::string_view name) {
+  constexpr int kBuilding = 1;
+  constexpr int kReady = 2;
+  constexpr int kBackup = 3;
+  std::string_view suffix;
+  int type = 0;
+  if (name.starts_with(kCompactionBuildingPrefix)) {
+    suffix = name.substr(kCompactionBuildingPrefix.size());
+    type = kBuilding;
+  } else if (name.starts_with(kCompactionReadyPrefix)) {
+    suffix = name.substr(kCompactionReadyPrefix.size());
+    type = kReady;
+  } else if (name.starts_with(kCompactionBackupPrefix)) {
+    suffix = name.substr(kCompactionBackupPrefix.size());
+    type = kBackup;
+  } else {
+    return Result<std::pair<std::string, int>>::success({"", 0});
+  }
+  if (!valid_compaction_collection_name(suffix)) {
+    return Result<std::pair<std::string, int>>::failure(
+        corruption("compaction artifact has an invalid collection name"));
+  }
+  return Result<std::pair<std::string, int>>::success(
+      {std::string(suffix), type});
+}
+
+Status remove_storage_directory(const std::filesystem::path& path,
+                                std::string_view description) {
+  std::error_code error;
+  std::filesystem::remove_all(path, error);
+  if (error) {
+    return Status::failure(
+        storage_error("failed to remove " + std::string(description)));
+  }
+  return Status::success();
+}
+
+Status recover_compaction_directories(
+    const std::filesystem::path& root) {
+  std::unordered_map<std::string, CompactionArtifacts> artifacts;
+  std::error_code error;
+  for (const auto& entry : std::filesystem::directory_iterator(root, error)) {
+    if (error) {
+      return Status::failure(
+          storage_error(
+              "failed to inspect compaction artifacts"));
+    }
+    const auto name = entry.path().filename().string();
+    auto parsed = parse_compaction_artifact(name);
+    if (!parsed) {
+      return Status::failure(parsed.error());
+    }
+    if (parsed.value().second == 0) {
+      continue;
+    }
+    if (entry.is_symlink(error) || !entry.is_directory(error)) {
+      return Status::failure(
+          corruption(
+              "compaction artifact is not a regular directory"));
+    }
+    auto& artifact = artifacts[parsed.value().first];
+    if (parsed.value().second == 1) {
+      artifact.building = true;
+    } else if (parsed.value().second == 2) {
+      artifact.ready = true;
+    } else {
+      artifact.backup = true;
+    }
+  }
+
+  bool changed = false;
+  for (const auto& [name, artifact] : artifacts) {
+    const auto final = root / name;
+    const auto building =
+        root / (std::string(kCompactionBuildingPrefix) + name);
+    const auto ready =
+        root / (std::string(kCompactionReadyPrefix) + name);
+    const auto backup =
+        root / (std::string(kCompactionBackupPrefix) + name);
+    if (artifact.building) {
+      const auto removed =
+          remove_storage_directory(building,
+                                   "an incomplete compaction directory");
+      if (!removed) {
+        return removed;
+      }
+      changed = true;
+    }
+
+    const bool final_exists = std::filesystem::exists(final, error);
+    if (error) {
+      return Status::failure(
+          storage_error(
+              "failed to inspect a compacted collection"));
+    }
+    if (final_exists) {
+      if (std::filesystem::is_symlink(final, error) ||
+          !std::filesystem::is_directory(final, error)) {
+        return Status::failure(
+            corruption(
+                "compacted collection path is not a regular directory"));
+      }
+      if (artifact.ready) {
+        const auto removed =
+            remove_storage_directory(ready,
+                                     "a stale ready compaction directory");
+        if (!removed) {
+          return removed;
+        }
+        changed = true;
+      }
+      if (artifact.backup) {
+        const auto removed =
+            remove_storage_directory(backup,
+                                     "a stale compaction backup");
+        if (!removed) {
+          return removed;
+        }
+        changed = true;
+      }
+      continue;
+    }
+
+    if (artifact.ready) {
+      std::filesystem::rename(ready, final, error);
+      if (error) {
+        return Status::failure(
+            storage_error(
+                "failed to promote a ready compacted collection"));
+      }
+      changed = true;
+      if (artifact.backup) {
+        const auto removed =
+            remove_storage_directory(backup,
+                                     "a superseded compaction backup");
+        if (!removed) {
+          return removed;
+        }
+      }
+      continue;
+    }
+    if (artifact.backup) {
+      std::filesystem::rename(backup, final, error);
+      if (error) {
+        return Status::failure(
+            storage_error(
+                "failed to restore a compaction backup"));
+      }
+      changed = true;
+    }
+  }
+  return changed ? sync_directory(root) : Status::success();
+}
+
 Status remove_temporary_directories(const std::filesystem::path& root) {
   std::error_code error;
   for (const auto& entry : std::filesystem::directory_iterator(root, error)) {
@@ -1227,6 +1399,11 @@ StorageEngine::~StorageEngine() {
 }
 
 Status StorageEngine::initialize() {
+  const auto compaction_recovery =
+      recover_compaction_directories(data_directory_);
+  if (!compaction_recovery) {
+    return compaction_recovery;
+  }
   const auto cleanup_status = remove_temporary_directories(data_directory_);
   if (!cleanup_status) {
     return cleanup_status;
@@ -1392,6 +1569,268 @@ Result<StorageMaintenanceStats> StorageEngine::maintenance_stats(
           current_physical > compacted_physical.value()
               ? current_physical - compacted_physical.value()
               : 0,
+  });
+}
+
+Result<StorageCompactionResult> StorageEngine::compact_collection(
+    std::string_view collection,
+    std::span<const Record> active_records,
+    const Collection& compacted_collection) {
+  std::scoped_lock lock(mutex_);
+  if (closed_) {
+    return Result<StorageCompactionResult>::failure(
+        storage_error("storage engine is closed"));
+  }
+  if (failed_) {
+    return Result<StorageCompactionResult>::failure(
+        storage_error(
+            "storage engine requires restart after a write failure"));
+  }
+  const auto found = collections_.find(std::string(collection));
+  if (found == collections_.end()) {
+    return Result<StorageCompactionResult>::failure(
+        {ErrorCode::kCollectionNotFound,
+         "collection '" + std::string(collection) +
+             "' was not found"});
+  }
+  CollectionState& state = found->second;
+  if (state.config != compacted_collection.config()) {
+    return Result<StorageCompactionResult>::failure(
+        {ErrorCode::kInternalError,
+         "storage and compacted collection configurations differ"});
+  }
+  if (active_records.size() != compacted_collection.active_size() ||
+      active_records.size() != compacted_collection.allocated_size()) {
+    return Result<StorageCompactionResult>::failure(
+        {ErrorCode::kInvalidArgument,
+         "compacted collection must contain only the supplied active records"});
+  }
+  if (active_records.size() >
+      static_cast<std::size_t>(
+          std::numeric_limits<std::uint64_t>::max() - 1U) ||
+      state.next_lsn == std::numeric_limits<std::uint64_t>::max()) {
+    return Result<StorageCompactionResult>::failure(
+        storage_error("compaction counters are exhausted"));
+  }
+  const auto rebuilt_records = compacted_collection.active_records();
+  for (std::size_t index = 0; index < active_records.size(); ++index) {
+    const auto& expected = active_records[index];
+    const auto& rebuilt = rebuilt_records[index];
+    if (expected.deleted || rebuilt.deleted ||
+        rebuilt.internal_id.value != index ||
+        expected.external_id != rebuilt.external_id ||
+        expected.vector != rebuilt.vector ||
+        expected.metadata != rebuilt.metadata ||
+        expected.created_at != rebuilt.created_at) {
+      return Result<StorageCompactionResult>::failure(
+          {ErrorCode::kInvalidArgument,
+           "compacted collection does not match the supplied active records"});
+    }
+  }
+
+  auto compacted_logical =
+      compacted_logical_size(state.config, active_records);
+  if (!compacted_logical) {
+    return Result<StorageCompactionResult>::failure(
+        compacted_logical.error());
+  }
+  auto compacted_physical =
+      physical_size_for_logical(compacted_logical.value());
+  if (!compacted_physical) {
+    return Result<StorageCompactionResult>::failure(
+        compacted_physical.error());
+  }
+  const std::uint64_t bytes_before =
+      static_cast<std::uint64_t>(state.records->page_count()) *
+      kPageSize;
+
+  const auto recovery_status =
+      recover_compaction_directories(data_directory_);
+  if (!recovery_status) {
+    return Result<StorageCompactionResult>::failure(
+        recovery_status.error());
+  }
+
+  const std::string name(collection);
+  const auto final = data_directory_ / name;
+  const auto building =
+      data_directory_ /
+      (std::string(kCompactionBuildingPrefix) + name);
+  const auto ready =
+      data_directory_ /
+      (std::string(kCompactionReadyPrefix) + name);
+  const auto backup =
+      data_directory_ /
+      (std::string(kCompactionBackupPrefix) + name);
+  std::error_code error;
+  std::filesystem::create_directory(building, error);
+  if (error) {
+    return Result<StorageCompactionResult>::failure(
+        storage_error(
+            "failed to create the compaction building directory"));
+  }
+
+  auto manifest =
+      read_small_file(final / kManifestFilename, kMaxManifestBytes);
+  if (!manifest) {
+    return Result<StorageCompactionResult>::failure(manifest.error());
+  }
+  auto write_status =
+      write_new_file(building / kManifestFilename, manifest.value());
+  if (!write_status) {
+    return Result<StorageCompactionResult>::failure(
+        write_status.error());
+  }
+
+  auto records = PagedFile::open(
+      building / kRecordsFilename, kDefaultBufferPoolCapacity,
+      PageFileMode::kCreateNew);
+  if (!records) {
+    return Result<StorageCompactionResult>::failure(records.error());
+  }
+  const auto file_header = encode_records_file_header();
+  auto append_status = records.value()->append(file_header);
+  if (!append_status) {
+    return Result<StorageCompactionResult>::failure(
+        append_status.error());
+  }
+  std::uint64_t sequence = 1;
+  for (const auto& record : active_records) {
+    auto frame = encode_mutation_frame(
+        {
+            .type = MutationType::kInsert,
+            .external_id = record.external_id,
+            .vector = record.vector,
+            .sequence = sequence,
+            .created_at = record.created_at,
+            .metadata = record.metadata,
+        },
+        state.config);
+    if (!frame) {
+      return Result<StorageCompactionResult>::failure(frame.error());
+    }
+    append_status = records.value()->append(frame.value());
+    if (!append_status) {
+      return Result<StorageCompactionResult>::failure(
+          append_status.error());
+    }
+    ++sequence;
+  }
+  const auto records_flush = records.value()->flush();
+  if (!records_flush) {
+    return Result<StorageCompactionResult>::failure(
+        records_flush.error());
+  }
+  records.value().reset();
+
+  const std::uint64_t compacted_sequence =
+      static_cast<std::uint64_t>(active_records.size());
+  auto wal_contents =
+      encode_checkpoint_wal(compacted_sequence, state.next_lsn);
+  if (!wal_contents) {
+    return Result<StorageCompactionResult>::failure(
+        wal_contents.error());
+  }
+  write_status = write_new_file(
+      building / std::string(kWalFilename), wal_contents.value());
+  if (!write_status) {
+    return Result<StorageCompactionResult>::failure(
+        write_status.error());
+  }
+  if (state.config.index.type == index::IndexType::kHnsw) {
+    auto snapshot =
+        compacted_collection.serialize_index(compacted_sequence);
+    if (!snapshot) {
+      return Result<StorageCompactionResult>::failure(snapshot.error());
+    }
+    write_status = write_new_file(
+        building / std::string(kIndexSnapshotFilename),
+        snapshot.value());
+    if (!write_status) {
+      return Result<StorageCompactionResult>::failure(
+          write_status.error());
+    }
+  }
+  const auto building_sync = sync_directory(building);
+  if (!building_sync) {
+    return Result<StorageCompactionResult>::failure(
+        building_sync.error());
+  }
+  std::filesystem::rename(building, ready, error);
+  if (error) {
+    return Result<StorageCompactionResult>::failure(
+        storage_error(
+            "failed to mark the compacted collection ready"));
+  }
+  const auto ready_sync = sync_directory(data_directory_);
+  if (!ready_sync) {
+    return Result<StorageCompactionResult>::failure(
+        ready_sync.error());
+  }
+
+  state.records.reset();
+  std::filesystem::rename(final, backup, error);
+  if (error) {
+    auto reopened = PagedFile::open(
+        final / kRecordsFilename, kDefaultBufferPoolCapacity,
+        PageFileMode::kOpenExisting);
+    if (reopened) {
+      state.records = std::move(reopened).value();
+    } else {
+      failed_ = true;
+      allow_clean_close_ = false;
+    }
+    return Result<StorageCompactionResult>::failure(
+        storage_error(
+            "failed to preserve the collection before compaction"));
+  }
+  const auto backup_sync = sync_directory(data_directory_);
+  if (!backup_sync) {
+    failed_ = true;
+    allow_clean_close_ = false;
+    return Result<StorageCompactionResult>::failure(
+        backup_sync.error());
+  }
+  std::filesystem::rename(ready, final, error);
+  if (error) {
+    failed_ = true;
+    allow_clean_close_ = false;
+    return Result<StorageCompactionResult>::failure(
+        storage_error(
+            "failed to publish the compacted collection"));
+  }
+  const auto final_sync = sync_directory(data_directory_);
+  if (!final_sync) {
+    failed_ = true;
+    allow_clean_close_ = false;
+    return Result<StorageCompactionResult>::failure(
+        final_sync.error());
+  }
+  auto published = PagedFile::open(
+      final / kRecordsFilename, kDefaultBufferPoolCapacity,
+      PageFileMode::kOpenExisting);
+  if (!published) {
+    failed_ = true;
+    allow_clean_close_ = false;
+    return Result<StorageCompactionResult>::failure(
+        published.error());
+  }
+  state.records = std::move(published).value();
+  state.next_sequence = compacted_sequence + 1U;
+  ++state.next_lsn;
+
+  std::filesystem::remove_all(backup, error);
+  if (!error) {
+    static_cast<void>(sync_directory(data_directory_));
+  }
+  const std::uint64_t bytes_after =
+      static_cast<std::uint64_t>(state.records->page_count()) *
+      kPageSize;
+  return Result<StorageCompactionResult>::success({
+      .primary_bytes_before = bytes_before,
+      .primary_bytes_after = bytes_after,
+      .primary_bytes_reclaimed =
+          bytes_before > bytes_after ? bytes_before - bytes_after : 0,
   });
 }
 
