@@ -28,6 +28,8 @@ struct CollectionInfo {
   CollectionConfig config;
   std::size_t active_records;
   std::size_t allocated_records;
+  std::size_t tombstone_records;
+  double tombstone_ratio;
   IndexRecoveryState index_recovery;
 };
 
@@ -35,6 +37,7 @@ struct DatabaseStatus {
   std::size_t collections;
   std::size_t active_records;
   std::size_t allocated_records;
+  std::size_t tombstone_records;
   bool persistent;
   bool previous_shutdown_was_clean;
 };

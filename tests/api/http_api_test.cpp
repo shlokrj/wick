@@ -94,6 +94,7 @@ TEST_F(HttpApiTest, ReportsHealthAndAggregateStatus) {
   EXPECT_EQ(status_body["status"], "ready");
   EXPECT_EQ(status_body["collections"], 1);
   EXPECT_EQ(status_body["active_records"], 0);
+  EXPECT_EQ(status_body["tombstone_records"], 0);
   EXPECT_EQ(status_body["persistent"], false);
   EXPECT_EQ(status_body["previous_shutdown_clean"], true);
 
@@ -132,6 +133,7 @@ TEST_F(HttpApiTest, SupportsCollectionLifecycleAndConflictErrors) {
   ASSERT_TRUE(inspected);
   EXPECT_EQ(inspected->status, 200);
   EXPECT_EQ(parse_body(inspected)["collection"]["active_records"], 0);
+  EXPECT_EQ(parse_body(inspected)["collection"]["tombstone_records"], 0);
 
   const auto deleted = http.Delete("/v1/collections/papers");
   ASSERT_TRUE(deleted);

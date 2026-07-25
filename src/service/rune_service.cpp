@@ -31,6 +31,8 @@ CollectionInfo collection_info(const Collection& collection) {
       .config = collection.config(),
       .active_records = collection.active_size(),
       .allocated_records = collection.allocated_size(),
+      .tombstone_records = collection.tombstone_size(),
+      .tombstone_ratio = collection.tombstone_ratio(),
       .index_recovery = collection.index_recovery_state(),
   };
 }
@@ -318,6 +320,7 @@ DatabaseStatus RuneService::status() const {
       .collections = collections_.size(),
       .active_records = 0,
       .allocated_records = 0,
+      .tombstone_records = 0,
       .persistent = storage_ != nullptr,
       .previous_shutdown_was_clean =
           storage_ == nullptr || storage_->previous_shutdown_was_clean(),
@@ -327,6 +330,8 @@ DatabaseStatus RuneService::status() const {
     std::shared_lock collection_lock(collection->mutex);
     status.active_records += collection->collection.active_size();
     status.allocated_records += collection->collection.allocated_size();
+    status.tombstone_records +=
+        collection->collection.tombstone_size();
   }
   return status;
 }

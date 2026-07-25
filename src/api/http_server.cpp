@@ -358,6 +358,8 @@ Json collection_json(const CollectionInfo& collection) {
       {"index", index_json(collection.config.index)},
       {"active_records", collection.active_records},
       {"allocated_records", collection.allocated_records},
+      {"tombstone_records", collection.tombstone_records},
+      {"tombstone_ratio", collection.tombstone_ratio},
       {"index_recovery", to_string(collection.index_recovery)},
   };
 }
@@ -617,6 +619,7 @@ class HttpServer::Impl {
                        {"collections", status.collections},
                        {"active_records", status.active_records},
                        {"allocated_records", status.allocated_records},
+                       {"tombstone_records", status.tombstone_records},
                        {"persistent", status.persistent},
                        {"previous_shutdown_clean", status.previous_shutdown_was_clean},
                    });

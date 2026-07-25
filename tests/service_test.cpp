@@ -247,6 +247,8 @@ TEST(RuneServiceTest, CoordinatesRecordLifecycleAndCollectionStatistics) {
   ASSERT_TRUE(inspected);
   EXPECT_EQ(inspected.value().active_records, 1U);
   EXPECT_EQ(inspected.value().allocated_records, 2U);
+  EXPECT_EQ(inspected.value().tombstone_records, 1U);
+  EXPECT_DOUBLE_EQ(inspected.value().tombstone_ratio, 0.5);
 }
 
 TEST(RuneServiceTest, CoordinatesMetadataInsertionAndFilteredSearch) {
@@ -299,9 +301,11 @@ TEST(RuneServiceTest, AggregatesStatusAndDeletesCollections) {
   EXPECT_EQ(before.collections, 2U);
   EXPECT_EQ(before.active_records, 2U);
   EXPECT_EQ(before.allocated_records, 3U);
+  EXPECT_EQ(before.tombstone_records, 1U);
   EXPECT_EQ(after.collections, 1U);
   EXPECT_EQ(after.active_records, 1U);
   EXPECT_EQ(after.allocated_records, 2U);
+  EXPECT_EQ(after.tombstone_records, 1U);
 }
 
 TEST(RuneServiceTest, SerializesConcurrentMutationsPerCollection) {
