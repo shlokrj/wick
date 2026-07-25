@@ -44,20 +44,12 @@ type SearchResponse = {
   };
 };
 
-type Status = {
-  ready: boolean;
-  records: number;
-  model: string | null;
-  dimensions: number | null;
-};
-
 const EMPTY_FILTERS: Filters = { year: "", field: "", source: "" };
 
 export default function Home() {
   const [query, setQuery] = useState(DEMO_QUERY);
   const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS);
   const [response, setResponse] = useState<SearchResponse | null>(null);
-  const [status, setStatus] = useState<Status | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const initialSearch = useRef(false);
@@ -92,13 +84,6 @@ export default function Home() {
   }
 
   useEffect(() => {
-    void fetch("/api/status", { cache: "no-store" })
-      .then(async (result) => {
-        const body = (await result.json()) as Status;
-        setStatus(body);
-      })
-      .catch(() => setStatus({ ready: false, records: 0, model: null, dimensions: null }));
-
     if (!initialSearch.current) {
       initialSearch.current = true;
       void runSearch(DEMO_QUERY, EMPTY_FILTERS);
@@ -116,33 +101,58 @@ export default function Home() {
 
   return (
     <main>
-      <header className="masthead">
-        <a className="brand" href="#" aria-label="Rune paper search home">
-          <span className="brand-mark">R</span>
-          <span>
-            <strong>rune</strong>
-            <small>paper search</small>
-          </span>
-        </a>
-        <div className="engine-state" aria-live="polite">
-          <span className={status?.ready ? "status-dot ready" : "status-dot"} />
-          <span>{status?.ready ? "engine online" : status ? "engine unavailable" : "checking"}</span>
-          <span className="state-detail">
-            {status?.ready ? `${status.records} vectors · ${status.dimensions}d` : "local stack"}
-          </span>
+      <a className="skip-link" href="#search">
+        Skip to search
+      </a>
+
+      <header className="site-header">
+        <div className="header-inner">
+          <a className="wordmark" href="#" aria-label="Rune home">
+            rune
+          </a>
+          <nav aria-label="Primary navigation">
+            <a href="#search">Search</a>
+            <a href="#system">System</a>
+            <a href="#benchmarks">Benchmarks</a>
+          </nav>
+          <a
+            className="repo-link"
+            href="https://github.com/shlokrj/rune"
+            target="_blank"
+            rel="noreferrer"
+          >
+            GitHub <span aria-hidden="true">↗</span>
+          </a>
+        </div>
+        <div className="color-rule" aria-hidden="true">
+          <span />
+          <span />
+          <span />
+          <span />
         </div>
       </header>
 
-      <section className="hero">
-        <p className="eyebrow">Natural-language retrieval / powered by Rune</p>
-        <h1>Ask the literature a better question.</h1>
-        <p className="hero-copy">
-          A focused semantic-search demo over an original research corpus. Embeddings find the
-          meaning; Rune ranks and filters the records.
-        </p>
+      <section className="intro" aria-labelledby="intro-title">
+        <h1 id="intro-title">
+          Search research
+          <span>by meaning.</span>
+        </h1>
+        <div className="intro-copy">
+          <p>
+            Ask a question. Rune finds related papers and filters them by year, field, and source.
+          </p>
+          <p className="intro-note">A local demo with 18 original paper records.</p>
+        </div>
+      </section>
 
-        <form className="search-shell" onSubmit={submit}>
-          <label htmlFor="query">Research question</label>
+      <section className="search-section" id="search" aria-labelledby="search-title">
+        <form onSubmit={submit}>
+          <div className="search-labels">
+            <label id="search-title" htmlFor="query">
+              Question
+            </label>
+            <span id="query-help">Returns the 8 nearest records</span>
+          </div>
           <div className="query-row">
             <textarea
               id="query"
@@ -151,28 +161,32 @@ export default function Home() {
               rows={2}
               minLength={2}
               maxLength={1_000}
-              placeholder="Describe the idea you want to find…"
+              aria-describedby="query-help"
+              placeholder="Describe the research you want to find."
             />
             <button type="submit" disabled={loading}>
               <span>{loading ? "Searching" : "Search"}</span>
-              <span aria-hidden="true">{loading ? "···" : "↗"}</span>
+              <span aria-hidden="true">{loading ? "···" : "→"}</span>
             </button>
           </div>
 
           <div className="filters">
             <FilterSelect
+              id="year"
               label="Year"
               value={filters.year}
               options={YEARS.map(String)}
               onChange={(year) => setFilters((current) => ({ ...current, year }))}
             />
             <FilterSelect
+              id="field"
               label="Field"
               value={filters.field}
               options={[...FIELDS]}
               onChange={(field) => setFilters((current) => ({ ...current, field }))}
             />
             <FilterSelect
+              id="source"
               label="Source"
               value={filters.source}
               options={[...SOURCES]}
@@ -184,129 +198,151 @@ export default function Home() {
               onClick={() => setFilters(EMPTY_FILTERS)}
               disabled={!filters.year && !filters.field && !filters.source}
             >
-              clear filters
+              Clear filters
             </button>
           </div>
         </form>
       </section>
 
-      <section className="workspace">
-        <aside className="run-notes">
-          <p className="section-label">Retrieval run</p>
-          {response ? (
-            <>
-              <Metric label="total" value={`${response.timing.totalMs.toFixed(0)} ms`} />
-              <Metric label="embedding" value={`${response.timing.embeddingMs.toFixed(0)} ms`} />
-              <Metric label="Rune search" value={`${response.timing.runeMs.toFixed(2)} ms`} accent />
-              <div className="run-facts">
-                <p>
-                  <span>index</span>
-                  <strong>cosine HNSW</strong>
-                </p>
-                <p>
-                  <span>model</span>
-                  <strong>{shortModel(response.model)}</strong>
-                </p>
-                <p>
-                  <span>dimensions</span>
-                  <strong>{response.dimensions}</strong>
-                </p>
-              </div>
-            </>
-          ) : (
-            <p className="muted">Run a search to inspect the retrieval path.</p>
-          )}
-          <div className="pipeline">
-            <span>question</span>
-            <i />
-            <span>embedding</span>
-            <i />
-            <span>Rune</span>
-            <i />
-            <span>ranked records</span>
+      <section className="results-section" aria-labelledby="results-title" aria-busy={loading}>
+        <div className="results-header">
+          <div>
+            <h2 id="results-title">Results</h2>
+            <p aria-live="polite">{resultSummary(response, loading)}</p>
           </div>
-        </aside>
-
-        <div className="results">
-          <div className="results-heading">
-            <div>
-              <p className="section-label">Semantic matches</p>
-              <h2>{loading ? "Searching the vector space…" : resultHeading(response)}</h2>
-            </div>
-            {activeFilters.length > 0 && (
-              <div className="active-filters">
-                {activeFilters.map((filter) => (
-                  <span key={filter}>{filter}</span>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {error && (
-            <div className="error-message" role="alert">
-              <strong>Search unavailable.</strong> {error}
-            </div>
+          {response && (
+            <dl className="timing">
+              <Metric label="Embed" value={`${response.timing.embeddingMs.toFixed(0)} ms`} />
+              <Metric label="Rune" value={`${response.timing.runeMs.toFixed(2)} ms`} />
+              <Metric label="Total" value={`${response.timing.totalMs.toFixed(0)} ms`} />
+            </dl>
           )}
-
-          {!error && response?.results.length === 0 && (
-            <div className="empty-message">
-              No records match both that meaning and those filters. Widen a filter and try again.
-            </div>
-          )}
-
-          <ol className={loading ? "result-list loading" : "result-list"}>
-            {response?.results.map((result) => (
-              <li key={result.id}>
-                <div className="rank">{String(result.rank).padStart(2, "0")}</div>
-                <article>
-                  <div className="paper-heading">
-                    <div>
-                      <p className="paper-kicker">
-                        {result.metadata.field} / {result.metadata.year}
-                      </p>
-                      <h3>{result.metadata.title}</h3>
-                    </div>
-                    <div className="score">
-                      <strong>{Math.round(result.similarity * 100)}%</strong>
-                      <span>similarity</span>
-                    </div>
-                  </div>
-                  <p className="abstract">{result.metadata.abstract}</p>
-                  <footer>
-                    <span>{result.metadata.authors.join(", ")}</span>
-                    <span>{result.metadata.source}</span>
-                    <code>{result.id}</code>
-                  </footer>
-                </article>
-              </li>
-            ))}
-          </ol>
         </div>
+
+        {activeFilters.length > 0 && (
+          <div className="active-filters">
+            <strong>Filters</strong>
+            <span>{activeFilters.join(" / ")}</span>
+          </div>
+        )}
+
+        {error && (
+          <div className="message error-message" role="alert">
+            <strong>Search unavailable.</strong>
+            <span>{error}</span>
+          </div>
+        )}
+
+        {!error && response?.results.length === 0 && (
+          <div className="message">
+            No papers match the question and filters. Remove a filter and try again.
+          </div>
+        )}
+
+        <ol className={loading ? "result-list loading" : "result-list"}>
+          {response?.results.map((result) => (
+            <li className={`tone-${((result.rank - 1) % 4) + 1}`} key={result.id}>
+              <span className="rank">{String(result.rank).padStart(2, "0")}</span>
+              <article>
+                <header className="paper-heading">
+                  <div>
+                    <p className="paper-meta">
+                      {result.metadata.field} / {result.metadata.year}
+                    </p>
+                    <h3>{result.metadata.title}</h3>
+                  </div>
+                  <div className="score" aria-label={`${Math.round(result.similarity * 100)}% similar`}>
+                    <strong>{Math.round(result.similarity * 100)}%</strong>
+                    <span className="score-track" aria-hidden="true">
+                      <span style={{ width: `${Math.max(0, result.similarity) * 100}%` }} />
+                    </span>
+                    <small>similarity</small>
+                  </div>
+                </header>
+                <p className="abstract">{result.metadata.abstract}</p>
+                <footer>
+                  <span>{result.metadata.authors.join(", ")}</span>
+                  <span>{result.metadata.source}</span>
+                  <span>{result.id}</span>
+                </footer>
+              </article>
+            </li>
+          ))}
+        </ol>
       </section>
 
-      <footer className="page-footer">
-        <span>Rune / persistent vector search in C++20</span>
-        <span>18 synthetic papers · local data only</span>
+      <section className="system-section" id="system" aria-labelledby="system-title">
+        <div className="section-intro">
+          <h2 id="system-title">The path from text to result is short.</h2>
+          <p>
+            One embedding request, one filtered HNSW search, and records returned from Rune.
+          </p>
+        </div>
+        <dl className="system-grid">
+          <SystemFact label="Engine" value="C++20" />
+          <SystemFact label="Index" value="cosine HNSW" />
+          <SystemFact
+            label="Embedding"
+            value={response ? `${shortModel(response.model)} / ${response.dimensions}d` : "384 dimensions"}
+          />
+          <SystemFact label="Corpus" value="18 original papers" />
+        </dl>
+      </section>
+
+      <section className="benchmark-section" id="benchmarks" aria-labelledby="benchmark-title">
+        <div>
+          <h2 id="benchmark-title">Measured before optimized.</h2>
+          <p>
+            The next Rune phase builds a repeatable baseline for speed, recall, memory, storage,
+            and recovery.
+          </p>
+        </div>
+        <dl>
+          <div>
+            <dt>Correctness</dt>
+            <dd>Recall@k against independent exact results</dd>
+          </div>
+          <div>
+            <dt>Speed</dt>
+            <dd>P50, P95, P99, QPS, and insert rate</dd>
+          </div>
+          <div>
+            <dt>Cost</dt>
+            <dd>Memory, disk bytes, startup, and recovery</dd>
+          </div>
+        </dl>
+      </section>
+
+      <footer className="site-footer">
+        <a className="wordmark footer-wordmark" href="#">
+          rune
+        </a>
+        <p>Persistent vector search in C++20.</p>
+        <a href="https://github.com/shlokrj/rune" target="_blank" rel="noreferrer">
+          Source on GitHub <span aria-hidden="true">↗</span>
+        </a>
       </footer>
     </main>
   );
 }
 
 function FilterSelect({
+  id,
   label,
   value,
   options,
   onChange,
 }: {
+  id: string;
   label: string;
   value: string;
   options: string[];
   onChange: (value: string) => void;
 }) {
   return (
-    <label className="filter-select">
+    <label className="filter-select" htmlFor={id}>
       <span>{label}</span>
-      <select value={value} onChange={(event) => onChange(event.target.value)}>
+      <select id={id} value={value} onChange={(event) => onChange(event.target.value)}>
         <option value="">Any</option>
         {options.map((option) => (
           <option value={option} key={option}>
@@ -318,11 +354,20 @@ function FilterSelect({
   );
 }
 
-function Metric({ label, value, accent = false }: { label: string; value: string; accent?: boolean }) {
+function Metric({ label, value }: { label: string; value: string }) {
   return (
-    <div className={accent ? "metric accent" : "metric"}>
-      <span>{label}</span>
-      <strong>{value}</strong>
+    <div>
+      <dt>{label}</dt>
+      <dd>{value}</dd>
+    </div>
+  );
+}
+
+function SystemFact({ label, value }: { label: string; value: string }) {
+  return (
+    <div>
+      <dt>{label}</dt>
+      <dd>{value}</dd>
     </div>
   );
 }
@@ -331,9 +376,16 @@ function shortModel(model: string) {
   return model.split("/").at(-1) ?? model;
 }
 
-function resultHeading(response: SearchResponse | null) {
-  if (!response) {
-    return "Preparing the first query";
+function resultSummary(response: SearchResponse | null, loading: boolean) {
+  if (loading && !response) {
+    return "Running the first search.";
   }
-  return `${response.results.length} ${response.results.length === 1 ? "paper" : "papers"} ranked by Rune`;
+  if (loading) {
+    return "Updating the results.";
+  }
+  if (!response) {
+    return "Run a search to see matching papers.";
+  }
+  const paperLabel = response.results.length === 1 ? "paper" : "papers";
+  return `${response.results.length} ${paperLabel} ranked for “${response.query}”`;
 }
