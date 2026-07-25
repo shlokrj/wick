@@ -50,7 +50,7 @@ class HnswIndexConfig(RuneModel):
     def require_integer(cls, value: Any) -> int:
         if isinstance(value, bool) or not isinstance(value, int):
             raise ValueError("HNSW parameters must be integers")
-        return value
+        return int(value)
 
     @model_validator(mode="after")
     def validate_parameters(self) -> HnswIndexConfig:
