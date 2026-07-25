@@ -61,6 +61,12 @@ Result<std::unique_ptr<PagedFile>> PagedFile::open(
 }
 
 Status PagedFile::append(std::span<const std::byte> bytes) {
+  if (bytes.size() >
+      std::numeric_limits<std::uint64_t>::max() - logical_size_) {
+    return Status::failure(
+        {ErrorCode::kStorageError,
+         "paged file logical size exceeds the storage limit"});
+  }
   while (!bytes.empty()) {
     Result<PinnedPage> page =
         logical_size_ == 0 ||
@@ -132,8 +138,7 @@ Status PagedFile::truncate(std::uint64_t logical_size) {
       logical_size == 0
           ? 0
           : static_cast<std::size_t>(
-                (logical_size + kPagePayloadBytes - 1U) /
-                kPagePayloadBytes);
+                (logical_size - 1U) / kPagePayloadBytes + 1U);
   if (retained_pages != 0) {
     auto final_page = buffer_pool_->fetch_page(
         static_cast<PageId>(retained_pages - 1U));
