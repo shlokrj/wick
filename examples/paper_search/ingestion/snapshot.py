@@ -114,19 +114,13 @@ def parse_authors(record: dict[str, Any]) -> list[str]:
             if not isinstance(author, list):
                 continue
             last = (
-                normalize_text(author[0])
-                if len(author) > 0 and isinstance(author[0], str)
-                else ""
+                normalize_text(author[0]) if len(author) > 0 and isinstance(author[0], str) else ""
             )
             first = (
-                normalize_text(author[1])
-                if len(author) > 1 and isinstance(author[1], str)
-                else ""
+                normalize_text(author[1]) if len(author) > 1 and isinstance(author[1], str) else ""
             )
             suffix = (
-                normalize_text(author[2])
-                if len(author) > 2 and isinstance(author[2], str)
-                else ""
+                normalize_text(author[2]) if len(author) > 2 and isinstance(author[2], str) else ""
             )
             name = " ".join(part for part in (first, last, suffix) if part)
             if name:

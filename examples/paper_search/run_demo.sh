@@ -10,6 +10,7 @@ state_dir="${demo_dir}/.demo-data"
 corpus_path="${PAPER_CORPUS_PATH:-${demo_dir}/data/papers.json}"
 catalog_path="${PAPER_CATALOG_PATH:-${demo_dir}/data/catalog.json}"
 skip_ingest="${PAPER_SKIP_INGEST:-0}"
+paper_batch_size="${PAPER_BATCH_SIZE:-256}"
 
 if [[ ! -x "${rune_bin}" ]]; then
   echo "Rune release binary not found at ${rune_bin}." >&2
@@ -91,7 +92,10 @@ wait_for "Embedding service" "http://127.0.0.1:8000/health" 300
 if [[ "${skip_ingest}" != "1" ]]; then
   (
     cd "${demo_dir}"
-    "${python_bin}" -m ingestion.ingest --corpus "${corpus_path}" --reset
+    "${python_bin}" -m ingestion.ingest \
+      --corpus "${corpus_path}" \
+      --batch-size "${paper_batch_size}" \
+      --reset
   )
 fi
 

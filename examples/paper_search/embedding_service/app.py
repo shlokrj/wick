@@ -12,7 +12,7 @@ from embedding_service.encoder import Encoder, InputType, SentenceTransformerEnc
 
 DEFAULT_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
 MAX_TEXT_LENGTH = 8_192
-MAX_BATCH_SIZE = 64
+MAX_BATCH_SIZE = 256
 
 
 class ApiModel(BaseModel):

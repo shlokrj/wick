@@ -17,4 +17,4 @@ RUN python -m pip install --no-cache-dir /tmp/rune-client . \
 
 USER app
 
-CMD ["python", "-m", "ingestion.ingest", "--rune-url", "http://rune:8080", "--embedding-url", "http://embeddings:8000", "--corpus", "/app/data/papers.json", "--reset"]
+CMD ["python", "-m", "ingestion.ingest", "--rune-url", "http://rune:8080", "--embedding-url", "http://embeddings:8000", "--corpus", "/app/data/papers.json", "--batch-size", "256", "--reset"]

@@ -22,9 +22,7 @@ def snapshot_record(record_id: str, category: str, year: int) -> dict[str, objec
 
 
 def test_converts_snapshot_metadata_to_a_paper() -> None:
-    paper = paper_from_snapshot_record(
-        snapshot_record("2401.00001", "stat.ML cs.LG", 2024)
-    )
+    paper = paper_from_snapshot_record(snapshot_record("2401.00001", "stat.ML cs.LG", 2024))
 
     assert paper is not None
     assert paper.id == "arxiv-2401.00001"

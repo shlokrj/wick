@@ -84,10 +84,7 @@ def parse_arxiv_page(payload: bytes) -> ArxivPage:
     except ValueError as error:
         raise ValueError("arXiv returned an invalid result count") from error
 
-    papers = [
-        parse_arxiv_entry(entry)
-        for entry in root.findall("atom:entry", NAMESPACES)
-    ]
+    papers = [parse_arxiv_entry(entry) for entry in root.findall("atom:entry", NAMESPACES)]
     return ArxivPage(papers=papers, total_results=total_results)
 
 
@@ -208,8 +205,7 @@ def harvest_arxiv(
 
     if len(papers) < limit:
         raise ValueError(
-            f"arXiv categories produced {len(papers):,} unique records; "
-            f"{limit:,} were requested"
+            f"arXiv categories produced {len(papers):,} unique records; {limit:,} were requested"
         )
     return papers
 

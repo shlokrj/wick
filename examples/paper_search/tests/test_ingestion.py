@@ -124,9 +124,12 @@ def test_resets_creates_and_populates_the_demo_collection() -> None:
                     }
                 },
             )
-        if request.url.path.endswith("/records"):
-            internal_id += 1
-            return httpx.Response(201, json={"id": body["id"], "internal_id": internal_id})
+        if request.url.path.endswith("/records/batch"):
+            results = []
+            for record in body["records"]:
+                internal_id += 1
+                results.append({"id": record["id"], "internal_id": internal_id})
+            return httpx.Response(201, json={"records": results})
         if request.url.path == "/v1/flush":
             return httpx.Response(200, json={"flushed": True})
         raise AssertionError(f"unexpected Rune request: {request.method} {request.url.path}")
@@ -153,6 +156,11 @@ def test_resets_creates_and_populates_the_demo_collection() -> None:
     assert isinstance(collection_request, dict)
     assert collection_request["distance_metric"] == "cosine"
     assert collection_request["index"]["type"] == "hnsw"
-    inserted = [body for method, path, body in requests if path.endswith("/records")]
-    assert [item["id"] for item in inserted if isinstance(item, dict)] == ["one", "two"]
+    inserted = [
+        record["id"]
+        for _, path, body in requests
+        if path.endswith("/records/batch") and isinstance(body, dict)
+        for record in body["records"]
+    ]
+    assert inserted == ["one", "two"]
     assert requests[-1][:2] == ("POST", "/v1/flush")

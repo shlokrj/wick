@@ -5,6 +5,7 @@ from collections.abc import Sequence
 from typing import Literal, Protocol
 
 InputType = Literal["query", "document"]
+MODEL_BATCH_SIZE = 128
 
 
 class Encoder(Protocol):
@@ -44,6 +45,7 @@ class SentenceTransformerEncoder:
         )
         encoded = encode_method(
             list(texts),
+            batch_size=MODEL_BATCH_SIZE,
             normalize_embeddings=True,
             show_progress_bar=False,
         )

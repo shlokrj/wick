@@ -184,7 +184,7 @@ The embedding API exposes:
 | --- | --- | --- |
 | `GET` | `/health` | Model, readiness, and dimensions |
 | `POST` | `/embed` | One query or document vector |
-| `POST` | `/embed/batch` | Up to 64 document or query vectors |
+| `POST` | `/embed/batch` | Up to 256 document or query vectors |
 
 Text is capped at 8,192 characters. The UI route accepts queries between 2 and
 1,000 characters, returns at most 20 results, and validates bounded year,

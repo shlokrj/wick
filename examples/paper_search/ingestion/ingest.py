@@ -19,7 +19,7 @@ from rune_client import (
 
 COLLECTION_NAME = "papers"
 DEFAULT_CORPUS = Path(__file__).resolve().parent.parent / "data" / "papers.json"
-MAX_EMBEDDING_BATCH = 64
+MAX_EMBEDDING_BATCH = 256
 MetadataScalar = bool | int | float | str | None
 MetadataValue = MetadataScalar | list[MetadataScalar]
 
@@ -215,7 +215,7 @@ def ingest_corpus(
             RecordInput(id=paper.id, vector=vector, metadata=paper.metadata())
             for paper, vector in zip(batch, result.embeddings, strict=True)
         ]
-        rune.insert_many(collection=COLLECTION_NAME, records=records)
+        rune.insert_batch(collection=COLLECTION_NAME, records=records)
         inserted += len(records)
         if on_progress is not None:
             on_progress(inserted, len(papers))
