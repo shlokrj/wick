@@ -10,6 +10,7 @@ from pydantic import ValidationError as PydanticValidationError
 
 from rune_client._validation import (
     MAX_BATCH_RECORDS,
+    MAX_HTTP_BATCH_RECORDS,
     VectorLike,
     normalize_metadata,
     normalize_vector,
@@ -214,6 +215,41 @@ class RuneClient:
             except RuneError as error:
                 raise BatchInsertError(inserted, error) from error
         return inserted
+
+    def insert_batch(
+        self,
+        *,
+        collection: str,
+        records: Iterable[RecordInput],
+    ) -> list[InsertResult]:
+        collection_path = self._collection_path(collection)
+        materialized = list(records)
+        if not materialized:
+            return []
+        if len(materialized) > MAX_HTTP_BATCH_RECORDS:
+            raise RuneInputError(
+                f"a bulk HTTP batch must not exceed {MAX_HTTP_BATCH_RECORDS} records"
+            )
+        if any(not isinstance(record, RecordInput) for record in materialized):
+            raise RuneInputError("records must contain only RecordInput values")
+        record_ids = [record.id for record in materialized]
+        if len(record_ids) != len(set(record_ids)):
+            raise RuneInputError("record IDs must be unique within a batch")
+
+        path = f"v1/collections/{collection_path}/records/batch"
+        response = self._request(
+            "POST",
+            path,
+            expected_status=201,
+            json={"records": [record.model_dump(mode="json") for record in materialized]},
+        )
+        payload = self._json_payload(response)
+        if not isinstance(payload, dict) or "records" not in payload:
+            raise RuneProtocolError("Rune response is missing the 'records' envelope")
+        try:
+            return TypeAdapter(list[InsertResult]).validate_python(payload["records"])
+        except PydanticValidationError as error:
+            raise RuneProtocolError("Rune returned an invalid batch-insert response") from error
 
     def get_record(self, collection: str, record_id: str) -> Record:
         path = self._record_path(collection, record_id)

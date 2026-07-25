@@ -111,14 +111,23 @@ Field names, operands, nesting depth, and node count are validated locally.
 ## Batch semantics
 
 `insert_many()` validates and materializes the entire batch before sending the
-first request. Rune does not currently expose a transactional batch HTTP
-endpoint, so the client sends one insertion at a time over its reused HTTP
-connection.
+first request, then sends one insertion at a time over its reused HTTP
+connection. This preserves precise partial-progress reporting for general
+application code.
 
 If a server or transport failure occurs, `BatchInsertError.inserted` contains
 the successful insertions and `BatchInsertError.cause` contains the underlying
 error. Those earlier records remain committed. A local validation failure
 sends no requests. Batches are limited to 1,000 records.
+
+`insert_batch()` sends the validated records to Rune in one bounded HTTP
+request. It is intended for controlled bulk loading and returns results in
+input order. The server validates the whole request shape and duplicate IDs
+before insertion. A conflict with data already stored in the collection can
+still leave the successful prefix committed, so the endpoint is not
+transactional.
+Bulk HTTP batches are limited to 256 records and the server caps the complete
+request body at 8 MiB.
 
 ## Errors
 

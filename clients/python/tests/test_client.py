@@ -363,3 +363,37 @@ def test_batch_insert_reports_partial_progress_and_prevalidates_duplicates() -> 
                 ],
             )
         assert inserted_ids == ["first"]
+
+
+def test_bulk_insert_uses_one_bounded_request() -> None:
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        body = _request_json(request)
+        records = body["records"]
+        assert isinstance(records, list)
+        return httpx.Response(
+            201,
+            json={
+                "records": [
+                    {"id": record["id"], "internal_id": index}
+                    for index, record in enumerate(records)
+                ]
+            },
+        )
+
+    records = [
+        RecordInput(id="first", vector=[1.0, 0.0]),
+        RecordInput(id="second", vector=[0.0, 1.0]),
+    ]
+    with RuneClient(
+        "http://rune.test",
+        transport=httpx.MockTransport(handler),
+    ) as client:
+        inserted = client.insert_batch(collection="papers", records=records)
+        assert [result.id for result in inserted] == ["first", "second"]
+        assert client.insert_batch(collection="papers", records=[]) == []
+
+    assert len(requests) == 1
+    assert requests[0].url.path == "/v1/collections/papers/records/batch"
