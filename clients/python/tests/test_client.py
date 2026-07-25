@@ -45,7 +45,7 @@ _COLLECTION = {
 }
 
 _RECORD = {
-    "id": "paper/001",
+    "id": "paper 001",
     "internal_id": 0,
     "vector": [1.0, 2.0],
     "metadata": {"field": "biology", "year": 2026},
@@ -93,9 +93,9 @@ def test_client_performs_all_primary_operations_with_exact_payloads() -> None:
         if request.method == "POST" and path == "/v1/collections/papers/records":
             body = _request_json(request)
             return httpx.Response(201, json={"id": body["id"], "internal_id": 0})
-        if request.method == "GET" and path == "/v1/collections/papers/records/paper/001":
+        if request.method == "GET" and path == "/v1/collections/papers/records/paper 001":
             return httpx.Response(200, json={"record": _RECORD})
-        if request.method == "DELETE" and path == "/v1/collections/papers/records/paper/001":
+        if request.method == "DELETE" and path == "/v1/collections/papers/records/paper 001":
             return httpx.Response(204)
         if request.method == "POST" and path == "/v1/collections/papers/search":
             return httpx.Response(
@@ -103,7 +103,7 @@ def test_client_performs_all_primary_operations_with_exact_payloads() -> None:
                 json={
                     "results": [
                         {
-                            "id": "paper/001",
+                            "id": "paper 001",
                             "internal_id": 0,
                             "distance": 0.0,
                             "vector": [1.0, 2.0],
@@ -135,12 +135,12 @@ def test_client_performs_all_primary_operations_with_exact_payloads() -> None:
         assert client.get_collection("papers") == created
         inserted = client.insert(
             collection="papers",
-            record_id="paper/001",
+            record_id="paper 001",
             vector=np.array([1.0, 2.0], dtype=np.float32),
             metadata={"field": "biology", "year": 2026},
         )
         assert inserted.internal_id == 0
-        record = client.get_record("papers", "paper/001")
+        record = client.get_record("papers", "paper 001")
         assert record.metadata["year"] == 2026
         searched = client.search(
             collection="papers",
@@ -151,8 +151,8 @@ def test_client_performs_all_primary_operations_with_exact_payloads() -> None:
             include_metadata=True,
             ef_search=48,
         )
-        assert searched.results[0].id == "paper/001"
-        client.delete_record("papers", "paper/001")
+        assert searched.results[0].id == "paper 001"
+        client.delete_record("papers", "paper 001")
         client.delete_collection("papers")
     assert client.is_closed
 
@@ -166,7 +166,7 @@ def test_client_performs_all_primary_operations_with_exact_payloads() -> None:
     }
     insert_body = _request_json(requests[6])
     assert insert_body == {
-        "id": "paper/001",
+        "id": "paper 001",
         "vector": [1.0, 2.0],
         "metadata": {"field": "biology", "year": 2026},
     }
@@ -177,7 +177,7 @@ def test_client_performs_all_primary_operations_with_exact_payloads() -> None:
         "value": 2024,
     }
     assert search_body["ef_search"] == 48
-    assert requests[7].url.raw_path.endswith(b"paper%2F001")
+    assert requests[7].url.raw_path.endswith(b"paper%20001")
 
 
 @pytest.mark.parametrize(
@@ -278,6 +278,12 @@ def test_invalid_inputs_fail_before_network_io() -> None:
             client.insert(
                 collection="papers",
                 record_id="bad\nid",
+                vector=[1.0],
+            )
+        with pytest.raises(RuneInputError):
+            client.insert(
+                collection="papers",
+                record_id="bad/id",
                 vector=[1.0],
             )
         with pytest.raises(RuneInputError):

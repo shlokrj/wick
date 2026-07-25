@@ -69,6 +69,11 @@ def validate_external_id(record_id: object) -> str:
         raise ValueError(f"record ID must contain between 1 and {MAX_EXTERNAL_ID_BYTES} bytes")
     if _has_control_character(record_id):
         raise ValueError("record ID must not contain control characters")
+    if "/" in record_id:
+        raise ValueError(
+            "record ID must not contain '/' because the current Rune HTTP route "
+            "cannot address encoded slashes"
+        )
     return record_id
 
 

@@ -79,7 +79,7 @@ def test_hnsw_configuration_rejects_invalid_parameters(field: str, value: object
 def test_record_input_accepts_numpy_and_normalizes_metadata() -> None:
     record = RecordInput.model_validate(
         {
-            "id": "paper/001",
+            "id": "paper 001",
             "vector": np.array([1.0, 2.5, -3.0], dtype=np.float32),
             "metadata": {
                 "year": 2026,
@@ -130,3 +130,8 @@ def test_record_input_rejects_invalid_metadata(metadata: object) -> None:
 def test_models_reject_unknown_fields() -> None:
     with pytest.raises(ValidationError):
         RecordInput.model_validate({"id": "record", "vector": [1.0], "unexpected": True})
+
+
+def test_record_input_rejects_ids_that_cannot_be_addressed_by_http() -> None:
+    with pytest.raises(ValidationError, match="encoded slashes"):
+        RecordInput(id="paper/001", vector=[1.0])

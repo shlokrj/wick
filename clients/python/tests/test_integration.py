@@ -33,7 +33,7 @@ def test_primary_workflow_against_running_rune() -> None:
                 collection=collection,
                 records=[
                     RecordInput(
-                        id="fish-pose",
+                        id="fish pose",
                         vector=[1.0, 0.0, 0.0],
                         metadata={"field": "biology", "year": 2026},
                     ),
@@ -50,7 +50,7 @@ def test_primary_workflow_against_running_rune() -> None:
                 ],
             )
             assert len(inserted) == 3
-            assert client.get_record(collection, "fish-pose").internal_id == 0
+            assert client.get_record(collection, "fish pose").internal_id == 0
 
             results = client.search(
                 collection=collection,
@@ -63,14 +63,14 @@ def test_primary_workflow_against_running_rune() -> None:
                 include_metadata=True,
                 ef_search=32,
             )
-            assert [result.id for result in results.results] == ["fish-pose"]
+            assert [result.id for result in results.results] == ["fish pose"]
             assert results.results[0].metadata == {
                 "field": "biology",
                 "year": 2026,
             }
 
-            client.delete_record(collection, "fish-pose")
+            client.delete_record(collection, "fish pose")
             with pytest.raises(RecordNotFoundError):
-                client.get_record(collection, "fish-pose")
+                client.get_record(collection, "fish pose")
         finally:
             client.delete_collection(collection)

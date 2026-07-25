@@ -80,8 +80,11 @@ with RuneClient("http://127.0.0.1:8080", timeout=5.0) as client:
 - `insert()`, `get_record()`, and `delete_record()`;
 - exact and HNSW search options, including `ef_search`.
 
-Every path component is percent-encoded separately, so record IDs such as
-`paper/001` are safe to use.
+Every path component is percent-encoded separately. IDs containing spaces and
+other ordinary URL-reserved characters work. The SDK rejects `/` in record
+IDs because Rune's current HTTP router decodes an encoded slash before route
+matching, making that record impossible to retrieve or delete through the
+REST API.
 
 ## Filters
 
