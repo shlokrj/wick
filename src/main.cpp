@@ -7,11 +7,13 @@
 #include <filesystem>
 #include <iomanip>
 #include <iostream>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <system_error>
 #include <thread>
 #include <utility>
+#include <vector>
 
 #include "rune/api/http_server.hpp"
 #include "rune/collection.hpp"
@@ -78,7 +80,11 @@ void print_usage(std::string_view executable) {
   std::cout << "usage:\n"
             << "  " << executable << " demo\n"
             << "  " << executable
-            << " serve [--host <address>] [--port <number>] [--data-dir <path>]\n";
+            << " serve [--host <address>] [--port <number>] [--data-dir <path>]\n"
+            << "  " << executable
+            << " stats [--data-dir <path>] [--collection <name>]\n"
+            << "  " << executable
+            << " compact [--data-dir <path>] [--collection <name>]\n";
 }
 
 bool parse_port(std::string_view value, int& port) {
@@ -170,6 +176,129 @@ int run_server(int argument_count, char** arguments) {
   return EXIT_SUCCESS;
 }
 
+struct MaintenanceOptions {
+  std::filesystem::path data_directory{"rune-data"};
+  std::optional<std::string> collection;
+};
+
+bool parse_maintenance_options(int argument_count, char** arguments,
+                               MaintenanceOptions& options) {
+  for (int index = 2; index < argument_count; ++index) {
+    const std::string_view argument = arguments[index];
+    if (argument == "--data-dir" && index + 1 < argument_count) {
+      options.data_directory = arguments[++index];
+      if (options.data_directory.empty()) {
+        std::cerr << "data directory must not be empty\n";
+        return false;
+      }
+      continue;
+    }
+    if (argument == "--collection" && index + 1 < argument_count) {
+      options.collection = arguments[++index];
+      if (options.collection->empty()) {
+        std::cerr << "collection name must not be empty\n";
+        return false;
+      }
+      continue;
+    }
+    std::cerr << "unknown or incomplete argument: " << argument << '\n';
+    return false;
+  }
+  return true;
+}
+
+rune::Result<std::vector<std::string>> maintenance_targets(
+    rune::RuneService& service,
+    const std::optional<std::string>& requested) {
+  if (requested.has_value()) {
+    auto collection = service.get_collection(*requested);
+    if (!collection) {
+      return rune::Result<std::vector<std::string>>::failure(
+          collection.error());
+    }
+    return rune::Result<std::vector<std::string>>::success(
+        {*requested});
+  }
+  std::vector<std::string> names;
+  for (const auto& collection : service.list_collections()) {
+    names.push_back(collection.config.name);
+  }
+  return rune::Result<std::vector<std::string>>::success(
+      std::move(names));
+}
+
+int run_stats(int argument_count, char** arguments) {
+  MaintenanceOptions options;
+  if (!parse_maintenance_options(argument_count, arguments, options)) {
+    return EXIT_FAILURE;
+  }
+  auto opened = rune::RuneService::open(options.data_directory);
+  if (!opened) {
+    return report_error(opened.error());
+  }
+  auto targets =
+      maintenance_targets(*opened.value(), options.collection);
+  if (!targets) {
+    return report_error(targets.error());
+  }
+  for (const auto& name : targets.value()) {
+    auto stats = opened.value()->maintenance_stats(name);
+    if (!stats) {
+      return report_error(stats.error());
+    }
+    std::cout << "collection=" << stats.value().name
+              << " active=" << stats.value().active_records
+              << " allocated=" << stats.value().allocated_records
+              << " tombstones=" << stats.value().tombstone_records
+              << " tombstone_ratio=" << std::fixed
+              << std::setprecision(3) << stats.value().tombstone_ratio
+              << " primary_bytes="
+              << stats.value().primary_physical_bytes
+              << " compacted_bytes="
+              << stats.value().compacted_physical_bytes
+              << " reclaimable_bytes="
+              << stats.value().reclaimable_physical_bytes << '\n';
+  }
+  const auto close_status = opened.value()->close();
+  return close_status ? EXIT_SUCCESS : report_error(close_status.error());
+}
+
+int run_compaction(int argument_count, char** arguments) {
+  MaintenanceOptions options;
+  if (!parse_maintenance_options(argument_count, arguments, options)) {
+    return EXIT_FAILURE;
+  }
+  auto opened = rune::RuneService::open(options.data_directory);
+  if (!opened) {
+    return report_error(opened.error());
+  }
+  auto targets =
+      maintenance_targets(*opened.value(), options.collection);
+  if (!targets) {
+    return report_error(targets.error());
+  }
+  for (const auto& name : targets.value()) {
+    auto compacted = opened.value()->compact_collection(name);
+    if (!compacted) {
+      return report_error(compacted.error());
+    }
+    std::cout << "collection=" << name
+              << " records_reclaimed="
+              << compacted.value().records_reclaimed
+              << " bytes_before="
+              << compacted.value().primary_bytes_before
+              << " bytes_after="
+              << compacted.value().primary_bytes_after
+              << " bytes_reclaimed="
+              << compacted.value().primary_bytes_reclaimed
+              << " index_rebuilt="
+              << (compacted.value().index_rebuilt ? "true" : "false")
+              << '\n';
+  }
+  const auto close_status = opened.value()->close();
+  return close_status ? EXIT_SUCCESS : report_error(close_status.error());
+}
+
 }  // namespace
 
 int main(int argument_count, char** arguments) {
@@ -183,6 +312,12 @@ int main(int argument_count, char** arguments) {
   }
   if (command == "serve") {
     return run_server(argument_count, arguments);
+  }
+  if (command == "stats") {
+    return run_stats(argument_count, arguments);
+  }
+  if (command == "compact") {
+    return run_compaction(argument_count, arguments);
   }
 
   print_usage(arguments[0]);
