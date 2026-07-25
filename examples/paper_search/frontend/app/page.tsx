@@ -1,6 +1,7 @@
 "use client";
 
 import { FormEvent, useEffect, useRef, useState } from "react";
+import type { CSSProperties } from "react";
 
 import { DEMO_QUERY, FIELDS, SOURCES, YEARS } from "@/lib/search";
 
@@ -17,6 +18,7 @@ type PaperMetadata = {
   year: number;
   field: string;
   source: string;
+  url?: string;
 };
 
 type SearchResult = {
@@ -116,12 +118,12 @@ export default function Home() {
             <a href="#benchmarks">Benchmarks</a>
           </nav>
           <a
-            className="repo-link"
-            href="https://github.com/shlokrj/rune"
+            className="maker-link"
+            href="https://shlok.fyi/"
             target="_blank"
             rel="noreferrer"
           >
-            GitHub <span aria-hidden="true">↗</span>
+            made by shlok.fyi <span aria-hidden="true">↗</span>
           </a>
         </div>
         <div className="color-rule" aria-hidden="true">
@@ -241,7 +243,11 @@ export default function Home() {
 
         <ol className={loading ? "result-list loading" : "result-list"}>
           {response?.results.map((result) => (
-            <li className={`tone-${((result.rank - 1) % 4) + 1}`} key={result.id}>
+            <li
+              className={`tone-${((result.rank - 1) % 4) + 1}`}
+              key={result.id}
+              style={{ "--result-delay": `${Math.min(result.rank, 8) * 45}ms` } as CSSProperties}
+            >
               <span className="rank">{String(result.rank).padStart(2, "0")}</span>
               <article>
                 <header className="paper-heading">
@@ -249,7 +255,15 @@ export default function Home() {
                     <p className="paper-meta">
                       {result.metadata.field} / {result.metadata.year}
                     </p>
-                    <h3>{result.metadata.title}</h3>
+                    <h3>
+                      {result.metadata.url ? (
+                        <a href={result.metadata.url} target="_blank" rel="noreferrer">
+                          {result.metadata.title}
+                        </a>
+                      ) : (
+                        result.metadata.title
+                      )}
+                    </h3>
                   </div>
                   <div className="score" aria-label={`${Math.round(result.similarity * 100)}% similar`}>
                     <strong>{Math.round(result.similarity * 100)}%</strong>
@@ -318,8 +332,8 @@ export default function Home() {
           rune
         </a>
         <p>Persistent vector search in C++20.</p>
-        <a href="https://github.com/shlokrj/rune" target="_blank" rel="noreferrer">
-          Source on GitHub <span aria-hidden="true">↗</span>
+        <a className="footer-maker" href="https://shlok.fyi/" target="_blank" rel="noreferrer">
+          made by shlok.fyi <span aria-hidden="true">↗</span>
         </a>
       </footer>
     </main>
