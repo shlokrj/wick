@@ -71,11 +71,13 @@ def test_rejects_invalid_embedding_responses() -> None:
 
 def test_resets_creates_and_populates_the_demo_collection() -> None:
     requests: list[tuple[str, str, object]] = []
+    embedding_batches: list[int] = []
     internal_id = 0
 
     def embedding_handler(request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content)
         assert body["input_type"] == "document"
+        embedding_batches.append(len(body["texts"]))
         return httpx.Response(
             200,
             json={
@@ -140,11 +142,12 @@ def test_resets_creates_and_populates_the_demo_collection() -> None:
             transport=httpx.MockTransport(rune_handler),
         ) as rune,
     ):
-        result = ingest_corpus(rune, embedding_client, papers, reset=True)
+        result = ingest_corpus(rune, embedding_client, papers, reset=True, batch_size=1)
 
     assert result.records == 2
     assert result.dimensions == 2
     assert result.model == "test/two-dimensional"
+    assert embedding_batches == [1, 1]
     assert requests[0][:2] == ("DELETE", "/v1/collections/papers")
     collection_request = requests[1][2]
     assert isinstance(collection_request, dict)

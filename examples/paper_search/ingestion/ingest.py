@@ -3,7 +3,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from contextlib import suppress
 from pathlib import Path
 
@@ -36,6 +36,7 @@ class Paper(DemoModel):
     year: int = Field(ge=1900, le=2100)
     field: str = Field(min_length=1, max_length=100)
     source: str = Field(min_length=1, max_length=200)
+    url: str | None = Field(default=None, max_length=500, pattern=r"^https://")
 
     @property
     def embedding_text(self) -> str:
@@ -43,7 +44,7 @@ class Paper(DemoModel):
 
     def metadata(self) -> dict[str, MetadataValue]:
         authors: list[MetadataScalar] = list(self.authors)
-        return {
+        metadata: dict[str, MetadataValue] = {
             "title": self.title,
             "abstract": self.abstract,
             "authors": authors,
@@ -51,6 +52,9 @@ class Paper(DemoModel):
             "field": self.field,
             "source": self.source,
         }
+        if self.url is not None:
+            metadata["url"] = self.url
+        return metadata
 
 
 class BatchEmbeddingResponse(DemoModel):
@@ -98,31 +102,12 @@ def embed_documents(
 
     for offset in range(0, len(papers), batch_size):
         batch = papers[offset : offset + batch_size]
-        response = client.post(
-            "/embed/batch",
-            json={
-                "texts": [paper.embedding_text for paper in batch],
-                "input_type": "document",
-            },
+        result = embed_document_batch(
+            client,
+            batch,
+            expected_model=model,
+            expected_dimensions=dimensions,
         )
-        response.raise_for_status()
-        try:
-            result = BatchEmbeddingResponse.model_validate(response.json())
-        except (ValueError, ValidationError) as error:
-            raise ValueError("the embedding service returned an invalid response") from error
-
-        if len(result.embeddings) != len(batch):
-            raise ValueError("the embedding service returned the wrong number of vectors")
-        if dimensions is not None and result.dimensions != dimensions:
-            raise ValueError("the embedding dimension changed during ingestion")
-        if model is not None and result.model != model:
-            raise ValueError("the embedding model changed during ingestion")
-
-        for vector in result.embeddings:
-            is_finite = all(math.isfinite(value) for value in vector)
-            if len(vector) != result.dimensions or not is_finite:
-                raise ValueError("the embedding service returned an invalid vector")
-
         dimensions = result.dimensions
         model = result.model
         embeddings.extend(result.embeddings)
@@ -130,6 +115,40 @@ def embed_documents(
     if dimensions is None or model is None:
         raise ValueError("cannot embed an empty corpus")
     return embeddings, model, dimensions
+
+
+def embed_document_batch(
+    client: httpx.Client,
+    papers: Sequence[Paper],
+    *,
+    expected_model: str | None = None,
+    expected_dimensions: int | None = None,
+) -> BatchEmbeddingResponse:
+    response = client.post(
+        "/embed/batch",
+        json={
+            "texts": [paper.embedding_text for paper in papers],
+            "input_type": "document",
+        },
+    )
+    response.raise_for_status()
+    try:
+        result = BatchEmbeddingResponse.model_validate(response.json())
+    except (ValueError, ValidationError) as error:
+        raise ValueError("the embedding service returned an invalid response") from error
+
+    if len(result.embeddings) != len(papers):
+        raise ValueError("the embedding service returned the wrong number of vectors")
+    if expected_dimensions is not None and result.dimensions != expected_dimensions:
+        raise ValueError("the embedding dimension changed during ingestion")
+    if expected_model is not None and result.model != expected_model:
+        raise ValueError("the embedding model changed during ingestion")
+
+    for vector in result.embeddings:
+        is_finite = all(math.isfinite(value) for value in vector)
+        if len(vector) != result.dimensions or not is_finite:
+            raise ValueError("the embedding service returned an invalid vector")
+    return result
 
 
 def prepare_collection(client: RuneClient, dimensions: int, *, reset: bool) -> None:
@@ -168,22 +187,45 @@ def ingest_corpus(
     *,
     reset: bool,
     batch_size: int = 32,
+    on_progress: Callable[[int, int], None] | None = None,
 ) -> IngestionResult:
-    vectors, model, dimensions = embed_documents(
-        embedding_client,
-        papers,
-        batch_size=batch_size,
-    )
-    prepare_collection(rune, dimensions, reset=reset)
-    records = [
-        RecordInput(id=paper.id, vector=vector, metadata=paper.metadata())
-        for paper, vector in zip(papers, vectors, strict=True)
-    ]
-    rune.insert_many(collection=COLLECTION_NAME, records=records)
+    if not papers:
+        raise ValueError("cannot ingest an empty corpus")
+    if not 1 <= batch_size <= MAX_EMBEDDING_BATCH:
+        raise ValueError(f"batch_size must be between 1 and {MAX_EMBEDDING_BATCH}")
+
+    model: str | None = None
+    dimensions: int | None = None
+    inserted = 0
+
+    for offset in range(0, len(papers), batch_size):
+        batch = papers[offset : offset + batch_size]
+        result = embed_document_batch(
+            embedding_client,
+            batch,
+            expected_model=model,
+            expected_dimensions=dimensions,
+        )
+        if dimensions is None:
+            dimensions = result.dimensions
+            model = result.model
+            prepare_collection(rune, dimensions, reset=reset)
+
+        records = [
+            RecordInput(id=paper.id, vector=vector, metadata=paper.metadata())
+            for paper, vector in zip(batch, result.embeddings, strict=True)
+        ]
+        rune.insert_many(collection=COLLECTION_NAME, records=records)
+        inserted += len(records)
+        if on_progress is not None:
+            on_progress(inserted, len(papers))
+
     rune.flush()
+    if dimensions is None or model is None:
+        raise ValueError("cannot ingest an empty corpus")
     return IngestionResult(
         collection=COLLECTION_NAME,
-        records=len(records),
+        records=inserted,
         dimensions=dimensions,
         model=model,
     )
@@ -206,6 +248,14 @@ def parse_args() -> argparse.Namespace:
 def main() -> None:
     args = parse_args()
     papers = load_corpus(args.corpus)
+    next_progress = 1_000
+
+    def show_progress(ingested: int, total: int) -> None:
+        nonlocal next_progress
+        if ingested >= next_progress or ingested == total:
+            print(f"ingested {ingested:,} / {total:,} records", flush=True)
+            next_progress = ((ingested // 1_000) + 1) * 1_000
+
     with (
         RuneClient(args.rune_url, timeout=30.0) as rune,
         httpx.Client(base_url=args.embedding_url, timeout=120.0) as embedding_client,
@@ -216,6 +266,7 @@ def main() -> None:
             papers,
             reset=args.reset,
             batch_size=args.batch_size,
+            on_progress=show_progress,
         )
     print(
         f"ingested {result.records} records into {result.collection!r} "
