@@ -101,7 +101,11 @@ def run_workload(*, workload: WorkloadConfig, rune_binary: Path) -> WorkloadOutp
             port=reserve_local_port(),
             startup_timeout_seconds=workload.startup_timeout_seconds,
         )
-        initial_startup_ms, rune_version = process.start()
+        try:
+            initial_startup_ms, rune_version = process.start()
+        except Exception:
+            process.crash()
+            raise
         sampler = RssSampler(process.pid, workload.memory_sample_interval_ms)
         sampler.start()
 
