@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <memory>
 #include <mutex>
+#include <shared_mutex>
 #include <span>
 #include <string>
 #include <string_view>
@@ -48,6 +49,13 @@ Error replay_corruption(std::string_view collection, const Error& cause) {
   };
 }
 
+Error service_closed() {
+  return {
+      ErrorCode::kStorageError,
+      "Rune service is closed",
+  };
+}
+
 }  // namespace
 
 RuneService::RuneService() = default;
@@ -81,10 +89,11 @@ Status RuneService::replay_storage() {
     if (!created) {
       return Status::failure(replay_corruption(loaded.config.name, created.error()));
     }
-    auto collection = std::make_unique<Collection>(std::move(created).value());
+    auto collection =
+        std::make_unique<CollectionEntry>(std::move(created).value());
     for (auto& mutation : loaded.mutations) {
       if (mutation.type == storage::MutationType::kInsert) {
-        auto inserted = collection->restore_insert(
+        auto inserted = collection->collection.restore_insert(
             std::move(mutation.external_id), mutation.vector,
             std::move(mutation.metadata), mutation.created_at);
         if (!inserted) {
@@ -94,13 +103,14 @@ Status RuneService::replay_storage() {
         continue;
       }
 
-      const auto removed = collection->restore_remove(mutation.external_id);
+      const auto removed =
+          collection->collection.restore_remove(mutation.external_id);
       if (!removed) {
         return Status::failure(
             replay_corruption(loaded.config.name, removed.error()));
       }
     }
-    const auto index_status = collection->restore_index(
+    const auto index_status = collection->collection.restore_index(
         loaded.index_snapshot, loaded.final_mutation_sequence);
     if (!index_status) {
       return Status::failure(
@@ -112,7 +122,10 @@ Status RuneService::replay_storage() {
 }
 
 Result<CollectionInfo> RuneService::create_collection(CollectionConfig config) {
-  std::scoped_lock lock(mutex_);
+  std::unique_lock lock(registry_mutex_);
+  if (closed_) {
+    return Result<CollectionInfo>::failure(service_closed());
+  }
   if (collections_.contains(config.name)) {
     return Result<CollectionInfo>::failure(
         {ErrorCode::kCollectionAlreadyExists,
@@ -124,8 +137,9 @@ Result<CollectionInfo> RuneService::create_collection(CollectionConfig config) {
     return Result<CollectionInfo>::failure(created.error());
   }
 
-  auto collection = std::make_unique<Collection>(std::move(created).value());
-  auto info = collection_info(*collection);
+  auto collection =
+      std::make_unique<CollectionEntry>(std::move(created).value());
+  auto info = collection_info(collection->collection);
   if (storage_) {
     const auto storage_status = storage_->create_collection(info.config);
     if (!storage_status) {
@@ -137,12 +151,13 @@ Result<CollectionInfo> RuneService::create_collection(CollectionConfig config) {
 }
 
 std::vector<CollectionInfo> RuneService::list_collections() const {
-  std::scoped_lock lock(mutex_);
+  std::shared_lock registry_lock(registry_mutex_);
   std::vector<CollectionInfo> collections;
   collections.reserve(collections_.size());
   for (const auto& [name, collection] : collections_) {
     static_cast<void>(name);
-    collections.push_back(collection_info(*collection));
+    std::shared_lock collection_lock(collection->mutex);
+    collections.push_back(collection_info(collection->collection));
   }
   std::ranges::sort(collections, [](const CollectionInfo& left, const CollectionInfo& right) {
     return left.config.name < right.config.name;
@@ -151,26 +166,37 @@ std::vector<CollectionInfo> RuneService::list_collections() const {
 }
 
 Result<CollectionInfo> RuneService::get_collection(std::string_view name) const {
-  std::scoped_lock lock(mutex_);
+  std::shared_lock registry_lock(registry_mutex_);
+  if (closed_) {
+    return Result<CollectionInfo>::failure(service_closed());
+  }
   const auto iterator = collections_.find(std::string(name));
   if (iterator == collections_.end()) {
     return Result<CollectionInfo>::failure(collection_not_found(name));
   }
-  return Result<CollectionInfo>::success(collection_info(*iterator->second));
+  std::shared_lock collection_lock(iterator->second->mutex);
+  registry_lock.unlock();
+  return Result<CollectionInfo>::success(
+      collection_info(iterator->second->collection));
 }
 
 Status RuneService::delete_collection(std::string_view name) {
-  std::scoped_lock lock(mutex_);
+  std::unique_lock registry_lock(registry_mutex_);
+  if (closed_) {
+    return Status::failure(service_closed());
+  }
   const auto iterator = collections_.find(std::string(name));
   if (iterator == collections_.end()) {
     return Status::failure(collection_not_found(name));
   }
+  std::unique_lock collection_lock(iterator->second->mutex);
   if (storage_) {
     const auto storage_status = storage_->delete_collection(name);
     if (!storage_status) {
       return storage_status;
     }
   }
+  collection_lock.unlock();
   collections_.erase(iterator);
   return Status::success();
 }
@@ -178,13 +204,19 @@ Status RuneService::delete_collection(std::string_view name) {
 Result<InternalId> RuneService::insert(std::string_view collection, ExternalId external_id,
                                        std::span<const float> vector,
                                        Metadata metadata) {
-  std::scoped_lock lock(mutex_);
+  std::shared_lock registry_lock(registry_mutex_);
+  if (closed_) {
+    return Result<InternalId>::failure(service_closed());
+  }
   const auto iterator = collections_.find(std::string(collection));
   if (iterator == collections_.end()) {
     return Result<InternalId>::failure(collection_not_found(collection));
   }
+  std::unique_lock collection_lock(iterator->second->mutex);
+  Collection& in_memory_collection = iterator->second->collection;
+  registry_lock.unlock();
   const auto validation =
-      iterator->second->validate_insert(external_id, vector, metadata);
+      in_memory_collection.validate_insert(external_id, vector, metadata);
   if (!validation) {
     return Result<InternalId>::failure(validation.error());
   }
@@ -201,8 +233,8 @@ Result<InternalId> RuneService::insert(std::string_view collection, ExternalId e
     }
   }
   auto inserted =
-      iterator->second->insert(std::move(external_id), vector,
-                               std::move(metadata), created_at);
+      in_memory_collection.insert(std::move(external_id), vector,
+                                  std::move(metadata), created_at);
   if (!inserted && storage_) {
     return Result<InternalId>::failure(
         {ErrorCode::kInternalError,
@@ -213,22 +245,34 @@ Result<InternalId> RuneService::insert(std::string_view collection, ExternalId e
 
 Result<Record> RuneService::get_record(std::string_view collection,
                                        std::string_view external_id) const {
-  std::scoped_lock lock(mutex_);
+  std::shared_lock registry_lock(registry_mutex_);
+  if (closed_) {
+    return Result<Record>::failure(service_closed());
+  }
   const auto iterator = collections_.find(std::string(collection));
   if (iterator == collections_.end()) {
     return Result<Record>::failure(collection_not_found(collection));
   }
-  return iterator->second->get(external_id);
+  std::shared_lock collection_lock(iterator->second->mutex);
+  const Collection& in_memory_collection = iterator->second->collection;
+  registry_lock.unlock();
+  return in_memory_collection.get(external_id);
 }
 
 Status RuneService::delete_record(std::string_view collection,
                                   std::string_view external_id) {
-  std::scoped_lock lock(mutex_);
+  std::shared_lock registry_lock(registry_mutex_);
+  if (closed_) {
+    return Status::failure(service_closed());
+  }
   const auto iterator = collections_.find(std::string(collection));
   if (iterator == collections_.end()) {
     return Status::failure(collection_not_found(collection));
   }
-  const auto existing = iterator->second->get(external_id);
+  std::unique_lock collection_lock(iterator->second->mutex);
+  Collection& in_memory_collection = iterator->second->collection;
+  registry_lock.unlock();
+  const auto existing = in_memory_collection.get(external_id);
   if (!existing) {
     return Status::failure(existing.error());
   }
@@ -238,7 +282,7 @@ Status RuneService::delete_record(std::string_view collection,
       return storage_status;
     }
   }
-  const auto removed = iterator->second->remove(external_id);
+  const auto removed = in_memory_collection.remove(external_id);
   if (!removed && storage_) {
     return Status::failure(
         {ErrorCode::kInternalError,
@@ -252,16 +296,22 @@ Result<std::vector<SearchResult>> RuneService::search(std::string_view collectio
                                                       std::size_t top_k,
                                                       const FilterExpression* filter,
                                                       const index::SearchOptions& options) const {
-  std::scoped_lock lock(mutex_);
+  std::shared_lock registry_lock(registry_mutex_);
+  if (closed_) {
+    return Result<std::vector<SearchResult>>::failure(service_closed());
+  }
   const auto iterator = collections_.find(std::string(collection));
   if (iterator == collections_.end()) {
     return Result<std::vector<SearchResult>>::failure(collection_not_found(collection));
   }
-  return iterator->second->search(query, top_k, filter, options);
+  std::shared_lock collection_lock(iterator->second->mutex);
+  const Collection& in_memory_collection = iterator->second->collection;
+  registry_lock.unlock();
+  return in_memory_collection.search(query, top_k, filter, options);
 }
 
 DatabaseStatus RuneService::status() const {
-  std::scoped_lock lock(mutex_);
+  std::shared_lock registry_lock(registry_mutex_);
   DatabaseStatus status{
       .collections = collections_.size(),
       .active_records = 0,
@@ -272,14 +322,18 @@ DatabaseStatus RuneService::status() const {
   };
   for (const auto& [name, collection] : collections_) {
     static_cast<void>(name);
-    status.active_records += collection->active_size();
-    status.allocated_records += collection->allocated_size();
+    std::shared_lock collection_lock(collection->mutex);
+    status.active_records += collection->collection.active_size();
+    status.allocated_records += collection->collection.allocated_size();
   }
   return status;
 }
 
 Status RuneService::flush() {
-  std::scoped_lock lock(mutex_);
+  std::unique_lock registry_lock(registry_mutex_);
+  if (closed_) {
+    return Status::failure(service_closed());
+  }
   if (!storage_) {
     return Status::success();
   }
@@ -291,8 +345,12 @@ Status RuneService::flush() {
 }
 
 Status RuneService::close() {
-  std::scoped_lock lock(mutex_);
-  if (!storage_ || closed_) {
+  std::unique_lock registry_lock(registry_mutex_);
+  if (closed_) {
+    return Status::success();
+  }
+  if (!storage_) {
+    closed_ = true;
     return Status::success();
   }
   const auto snapshot_status = save_index_snapshots_locked();
@@ -308,7 +366,9 @@ Status RuneService::close() {
 
 Status RuneService::save_index_snapshots_locked() {
   for (const auto& [name, collection] : collections_) {
-    const auto status = storage_->save_index_snapshot(name, *collection);
+    std::unique_lock collection_lock(collection->mutex);
+    const auto status =
+        storage_->save_index_snapshot(name, collection->collection);
     if (!status) {
       return status;
     }

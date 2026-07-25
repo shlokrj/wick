@@ -3,11 +3,12 @@
 #include <cstddef>
 #include <filesystem>
 #include <memory>
-#include <mutex>
+#include <shared_mutex>
 #include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "rune/collection.hpp"
@@ -72,16 +73,25 @@ class RuneService {
 
   [[nodiscard]] DatabaseStatus status() const;
   [[nodiscard]] Status flush();
-  [[nodiscard]] Status close();
+ [[nodiscard]] Status close();
 
  private:
-  using CollectionMap = std::unordered_map<std::string, std::unique_ptr<Collection>>;
+  struct CollectionEntry {
+    explicit CollectionEntry(Collection value)
+        : collection(std::move(value)) {}
+
+    mutable std::shared_mutex mutex;
+    Collection collection;
+  };
+
+  using CollectionMap =
+      std::unordered_map<std::string, std::unique_ptr<CollectionEntry>>;
 
   explicit RuneService(std::unique_ptr<storage::StorageEngine> storage);
   [[nodiscard]] Status replay_storage();
   [[nodiscard]] Status save_index_snapshots_locked();
 
-  mutable std::mutex mutex_;
+  mutable std::shared_mutex registry_mutex_;
   CollectionMap collections_;
   std::unique_ptr<storage::StorageEngine> storage_;
   bool closed_{false};
