@@ -40,6 +40,7 @@ def test_keeps_the_latest_matching_snapshot_records(tmp_path: Path) -> None:
         snapshot_record("math", "math.NA", 2021),
         snapshot_record("two", "cs.IR", 2022),
         snapshot_record("three", "cs.DB", 2023),
+        snapshot_record("legacy", "cs.AI", 1999),
     ]
     snapshot.write_text(
         "\n".join(json.dumps(value) for value in values) + "\n",
@@ -48,4 +49,4 @@ def test_keeps_the_latest_matching_snapshot_records(tmp_path: Path) -> None:
 
     papers = load_snapshot(snapshot, limit=2)
 
-    assert [paper.id for paper in papers] == ["arxiv-two", "arxiv-three"]
+    assert [paper.id for paper in papers] == ["arxiv-three", "arxiv-two"]

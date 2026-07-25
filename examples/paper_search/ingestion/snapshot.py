@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import argparse
+import heapq
 import json
 import re
-from collections import deque
 from collections.abc import Callable
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any
 
@@ -35,7 +36,7 @@ def load_snapshot(
     if not category_prefix.strip():
         raise ValueError("category_prefix must not be blank")
 
-    selected: deque[Paper] = deque(maxlen=limit)
+    selected: list[tuple[float, int, Paper]] = []
     scanned = 0
     try:
         with path.open(encoding="utf-8") as snapshot:
@@ -51,7 +52,11 @@ def load_snapshot(
                         f"invalid arXiv snapshot record on line {line_number}: {error}"
                     ) from error
                 if paper is not None:
-                    selected.append(paper)
+                    item = (creation_timestamp(value), line_number, paper)
+                    if len(selected) < limit:
+                        heapq.heappush(selected, item)
+                    elif item[:2] > selected[0][:2]:
+                        heapq.heapreplace(selected, item)
                 if on_progress is not None and scanned % 250_000 == 0:
                     on_progress(scanned, len(selected))
     except OSError as error:
@@ -63,7 +68,7 @@ def load_snapshot(
         )
     if on_progress is not None:
         on_progress(scanned, len(selected))
-    return list(selected)
+    return [item[2] for item in sorted(selected, reverse=True)]
 
 
 def paper_from_snapshot_record(
@@ -149,6 +154,16 @@ def first_created_date(value: object) -> str:
     if not isinstance(first, dict):
         raise ValueError("first version must be an object")
     return required_string(first, "created")
+
+
+def creation_timestamp(value: object) -> float:
+    if not isinstance(value, dict):
+        raise TypeError("record must be an object")
+    created = first_created_date(value.get("versions"))
+    try:
+        return parsedate_to_datetime(created).timestamp()
+    except (TypeError, ValueError) as error:
+        raise ValueError(f"invalid version creation date {created!r}") from error
 
 
 def required_string(record: dict[str, Any], field: str) -> str:
