@@ -115,6 +115,7 @@ class InsertionMetrics(RuneBenchModel):
 class SearchMetrics(RuneBenchModel):
     successful_queries: int
     failed_queries: int
+    failure_messages: list[str]
     wall_seconds: float
     queries_per_second: float
     recall_at_k: float
