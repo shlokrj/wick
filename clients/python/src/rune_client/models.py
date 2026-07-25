@@ -156,6 +156,14 @@ class Health(RuneModel):
     version: str
 
 
+class RecordCacheStatus(RuneModel):
+    hits: int
+    misses: int
+    evictions: int
+    dirty_flushes: int
+    hit_rate: float
+
+
 class ServerStatus(RuneModel):
     status: Literal["ready"]
     collections: int
@@ -164,6 +172,7 @@ class ServerStatus(RuneModel):
     tombstone_records: int
     persistent: bool
     previous_shutdown_clean: bool
+    record_cache: RecordCacheStatus
 
 
 class FlushResult(RuneModel):

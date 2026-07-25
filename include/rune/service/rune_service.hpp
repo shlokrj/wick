@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <shared_mutex>
@@ -33,6 +34,21 @@ struct CollectionInfo {
   IndexRecoveryState index_recovery;
 };
 
+struct RecordCacheStatus {
+  std::uint64_t hits{0};
+  std::uint64_t misses{0};
+  std::uint64_t evictions{0};
+  std::uint64_t dirty_flushes{0};
+
+  [[nodiscard]] double hit_rate() const noexcept {
+    const auto accesses = hits + misses;
+    return accesses == 0
+               ? 0.0
+               : static_cast<double>(hits) /
+                     static_cast<double>(accesses);
+  }
+};
+
 struct DatabaseStatus {
   std::size_t collections;
   std::size_t active_records;
@@ -40,6 +56,7 @@ struct DatabaseStatus {
   std::size_t tombstone_records;
   bool persistent;
   bool previous_shutdown_was_clean;
+  RecordCacheStatus record_cache;
 };
 
 struct CollectionMaintenanceStats {

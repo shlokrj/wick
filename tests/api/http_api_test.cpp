@@ -97,6 +97,11 @@ TEST_F(HttpApiTest, ReportsHealthAndAggregateStatus) {
   EXPECT_EQ(status_body["tombstone_records"], 0);
   EXPECT_EQ(status_body["persistent"], false);
   EXPECT_EQ(status_body["previous_shutdown_clean"], true);
+  EXPECT_EQ(status_body["record_cache"]["hits"], 0);
+  EXPECT_EQ(status_body["record_cache"]["misses"], 0);
+  EXPECT_EQ(status_body["record_cache"]["evictions"], 0);
+  EXPECT_EQ(status_body["record_cache"]["dirty_flushes"], 0);
+  EXPECT_EQ(status_body["record_cache"]["hit_rate"], 0.0);
 
   const auto flushed = http.Post("/v1/flush");
   ASSERT_TRUE(flushed);

@@ -324,14 +324,24 @@ DatabaseStatus RuneService::status() const {
       .persistent = storage_ != nullptr,
       .previous_shutdown_was_clean =
           storage_ == nullptr || storage_->previous_shutdown_was_clean(),
+      .record_cache = {},
   };
   for (const auto& [name, collection] : collections_) {
-    static_cast<void>(name);
     std::shared_lock collection_lock(collection->mutex);
     status.active_records += collection->collection.active_size();
     status.allocated_records += collection->collection.allocated_size();
     status.tombstone_records +=
         collection->collection.tombstone_size();
+    if (storage_) {
+      const auto metrics = storage_->record_cache_metrics(name);
+      if (metrics) {
+        status.record_cache.hits += metrics.value().hits;
+        status.record_cache.misses += metrics.value().misses;
+        status.record_cache.evictions += metrics.value().evictions;
+        status.record_cache.dirty_flushes +=
+            metrics.value().dirty_flushes;
+      }
+    }
   }
   return status;
 }

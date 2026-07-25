@@ -302,6 +302,9 @@ TEST(RuneServiceTest, AggregatesStatusAndDeletesCollections) {
   EXPECT_EQ(before.active_records, 2U);
   EXPECT_EQ(before.allocated_records, 3U);
   EXPECT_EQ(before.tombstone_records, 1U);
+  EXPECT_EQ(before.record_cache.hits, 0U);
+  EXPECT_EQ(before.record_cache.misses, 0U);
+  EXPECT_DOUBLE_EQ(before.record_cache.hit_rate(), 0.0);
   EXPECT_EQ(after.collections, 1U);
   EXPECT_EQ(after.active_records, 1U);
   EXPECT_EQ(after.allocated_records, 2U);
@@ -579,6 +582,10 @@ TEST(RuneServiceTest, RestoresPersistentCollectionsAndRecordLifecycle) {
     original_created_at = first.value().created_at;
     ASSERT_TRUE(opened.value()->delete_record("papers", "second"));
     ASSERT_TRUE(opened.value()->flush());
+    const auto cache_status = opened.value()->status().record_cache;
+    EXPECT_GT(cache_status.hits + cache_status.misses, 0U);
+    EXPECT_GE(cache_status.hit_rate(), 0.0);
+    EXPECT_LE(cache_status.hit_rate(), 1.0);
     ASSERT_TRUE(opened.value()->close());
   }
 

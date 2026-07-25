@@ -622,6 +622,15 @@ class HttpServer::Impl {
                        {"tombstone_records", status.tombstone_records},
                        {"persistent", status.persistent},
                        {"previous_shutdown_clean", status.previous_shutdown_was_clean},
+                       {"record_cache",
+                        {
+                            {"hits", status.record_cache.hits},
+                            {"misses", status.record_cache.misses},
+                            {"evictions", status.record_cache.evictions},
+                            {"dirty_flushes",
+                             status.record_cache.dirty_flushes},
+                            {"hit_rate", status.record_cache.hit_rate()},
+                        }},
                    });
     });
     server_.Post("/v1/flush", [this](const httplib::Request&, httplib::Response& response) {

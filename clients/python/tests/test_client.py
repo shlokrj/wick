@@ -78,6 +78,13 @@ def test_client_performs_all_primary_operations_with_exact_payloads() -> None:
                     "tombstone_records": 0,
                     "persistent": True,
                     "previous_shutdown_clean": True,
+                    "record_cache": {
+                        "hits": 12,
+                        "misses": 4,
+                        "evictions": 1,
+                        "dirty_flushes": 2,
+                        "hit_rate": 0.75,
+                    },
                 },
             )
         if request.method == "POST" and path == "/v1/flush":
@@ -118,7 +125,10 @@ def test_client_performs_all_primary_operations_with_exact_payloads() -> None:
     transport = httpx.MockTransport(handler)
     with RuneClient("http://rune.test", transport=transport) as client:
         assert client.health().version == "0.1.0-dev"
-        assert client.status().persistent is True
+        status = client.status()
+        assert status.persistent is True
+        assert status.record_cache.hits == 12
+        assert status.record_cache.hit_rate == 0.75
         assert client.flush().flushed is True
         created = client.create_collection(
             name="papers",
