@@ -31,6 +31,7 @@ add_library(
   rune_core
   STATIC
     src/common/checksum.cpp
+    src/storage/buffer_pool.cpp
     src/collection.cpp
     src/index/hnsw_index.cpp
     src/index/hnsw_snapshot.cpp
@@ -101,6 +102,7 @@ if(BUILD_TESTING)
     tests/hnsw_index_test.cpp
     tests/metadata_test.cpp
     tests/service_test.cpp
+    tests/storage/buffer_pool_test.cpp
     tests/storage/page_test.cpp
     tests/storage/page_manager_test.cpp
     tests/storage/serializer_test.cpp
