@@ -4,6 +4,7 @@ import argparse
 import json
 import math
 from collections.abc import Sequence
+from contextlib import suppress
 from pathlib import Path
 
 import httpx
@@ -19,6 +20,8 @@ from rune_client import (
 COLLECTION_NAME = "papers"
 DEFAULT_CORPUS = Path(__file__).resolve().parent.parent / "data" / "papers.json"
 MAX_EMBEDDING_BATCH = 64
+MetadataScalar = bool | int | float | str | None
+MetadataValue = MetadataScalar | list[MetadataScalar]
 
 
 class DemoModel(BaseModel):
@@ -38,11 +41,12 @@ class Paper(DemoModel):
     def embedding_text(self) -> str:
         return f"Title: {self.title}\nAbstract: {self.abstract}"
 
-    def metadata(self) -> dict[str, object]:
+    def metadata(self) -> dict[str, MetadataValue]:
+        authors: list[MetadataScalar] = list(self.authors)
         return {
             "title": self.title,
             "abstract": self.abstract,
-            "authors": self.authors,
+            "authors": authors,
             "year": self.year,
             "field": self.field,
             "source": self.source,
@@ -115,7 +119,8 @@ def embed_documents(
             raise ValueError("the embedding model changed during ingestion")
 
         for vector in result.embeddings:
-            if len(vector) != result.dimensions or not all(math.isfinite(value) for value in vector):
+            is_finite = all(math.isfinite(value) for value in vector)
+            if len(vector) != result.dimensions or not is_finite:
                 raise ValueError("the embedding service returned an invalid vector")
 
         dimensions = result.dimensions
@@ -129,10 +134,8 @@ def embed_documents(
 
 def prepare_collection(client: RuneClient, dimensions: int, *, reset: bool) -> None:
     if reset:
-        try:
+        with suppress(CollectionNotFoundError):
             client.delete_collection(COLLECTION_NAME)
-        except CollectionNotFoundError:
-            pass
 
     try:
         client.create_collection(

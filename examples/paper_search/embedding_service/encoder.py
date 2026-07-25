@@ -28,7 +28,7 @@ class SentenceTransformerEncoder:
         dimensions = self._model.get_embedding_dimension()
         if dimensions is None or dimensions < 1:
             raise RuntimeError("the embedding model did not report a valid dimension")
-        self._dimensions = dimensions
+        self._dimensions = int(dimensions)
 
     @property
     def model_name(self) -> str:
@@ -58,4 +58,3 @@ class SentenceTransformerEncoder:
                 raise RuntimeError("the embedding model returned an invalid vector")
             normalized.append(values)
         return normalized
-

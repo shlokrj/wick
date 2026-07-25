@@ -44,3 +44,6 @@ python_version = "3.11"
 strict = true
 packages = ["embedding_service", "ingestion"]
 
+[[tool.mypy.overrides]]
+module = ["sentence_transformers", "sentence_transformers.*"]
+ignore_missing_imports = true

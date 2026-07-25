@@ -3,4 +3,3 @@
 from ingestion.ingest import ingest_corpus, load_corpus
 
 __all__ = ["ingest_corpus", "load_corpus"]
-

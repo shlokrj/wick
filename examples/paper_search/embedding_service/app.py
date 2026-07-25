@@ -64,6 +64,13 @@ class HealthResponse(ApiModel):
     dimensions: int
 
 
+def current_encoder(request: Request) -> Encoder:
+    return request.app.state.encoder  # type: ignore[no-any-return]
+
+
+EncoderDependency = Annotated[Encoder, Depends(current_encoder)]
+
+
 def create_app(encoder: Encoder | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
@@ -79,11 +86,6 @@ def create_app(encoder: Encoder | None = None) -> FastAPI:
         version="0.1.0",
         lifespan=lifespan,
     )
-
-    def current_encoder(request: Request) -> Encoder:
-        return request.app.state.encoder
-
-    EncoderDependency = Annotated[Encoder, Depends(current_encoder)]
 
     @application.get("/health", response_model=HealthResponse)
     def health(active_encoder: EncoderDependency) -> HealthResponse:
