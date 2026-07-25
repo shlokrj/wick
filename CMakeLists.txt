@@ -88,6 +88,14 @@ if(RUNE_BUILD_BENCHMARKS)
   target_link_libraries(rune_hnsw_benchmark PRIVATE rune::core)
   rune_set_project_warnings(rune_hnsw_benchmark)
   rune_enable_sanitizers(rune_hnsw_benchmark)
+
+  add_executable(
+    rune_buffer_pool_benchmark
+    benchmarks/buffer_pool_benchmark.cpp
+  )
+  target_link_libraries(rune_buffer_pool_benchmark PRIVATE rune::core)
+  rune_set_project_warnings(rune_buffer_pool_benchmark)
+  rune_enable_sanitizers(rune_buffer_pool_benchmark)
 endif()
 
 include(CTest)
