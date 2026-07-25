@@ -1,0 +1,88 @@
+name: rune-paper-search
+
+services:
+  rune:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    command:
+      - serve
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8080"
+      - --data-dir
+      - /var/lib/rune
+    ports:
+      - "8080:8080"
+    volumes:
+      - rune-data:/var/lib/rune
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:8080/v1/health"]
+      interval: 5s
+      timeout: 2s
+      retries: 20
+
+  embeddings:
+    build:
+      context: ../..
+      dockerfile: examples/paper_search/embedding_service/Dockerfile
+    environment:
+      EMBEDDING_MODEL: sentence-transformers/all-MiniLM-L6-v2
+      HF_HOME: /models
+    ports:
+      - "8000:8000"
+    volumes:
+      - model-cache:/models
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 60
+      start_period: 20s
+
+  ingest:
+    build:
+      context: ../..
+      dockerfile: examples/paper_search/ingestion/Dockerfile
+    depends_on:
+      rune:
+        condition: service_healthy
+      embeddings:
+        condition: service_healthy
+    restart: "no"
+
+  frontend:
+    build:
+      context: frontend
+      dockerfile: Dockerfile
+    environment:
+      EMBEDDING_URL: http://embeddings:8000
+      RUNE_URL: http://rune:8080
+      RUNE_COLLECTION: papers
+    depends_on:
+      ingest:
+        condition: service_completed_successfully
+    ports:
+      - "3000:3000"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/api/status').then(r=>{if(!r.ok)process.exit(1)})",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+
+volumes:
+  rune-data:
+  model-cache:

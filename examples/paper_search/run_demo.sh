@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+demo_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+repo_dir="$(cd "${demo_dir}/../.." && pwd)"
+rune_bin="${RUNE_BIN:-${repo_dir}/build/release/rune}"
+python_bin="${PYTHON_BIN:-${demo_dir}/.venv/bin/python}"
+state_dir="${demo_dir}/.demo-data"
+
+if [[ ! -x "${rune_bin}" ]]; then
+  echo "Rune release binary not found at ${rune_bin}." >&2
+  echo "Run: cmake --preset release && cmake --build --preset release --parallel" >&2
+  exit 1
+fi
+
+if [[ ! -x "${python_bin}" ]]; then
+  echo "Demo Python environment not found at ${python_bin}." >&2
+  echo "Follow the native setup steps in examples/paper_search/README.md." >&2
+  exit 1
+fi
+
+if [[ ! -d "${demo_dir}/frontend/node_modules" ]]; then
+  echo "Frontend dependencies are missing." >&2
+  echo "Run: cd examples/paper_search/frontend && npm install" >&2
+  exit 1
+fi
+
+mkdir -p "${state_dir}"
+
+rune_pid=""
+embedding_pid=""
+
+cleanup() {
+  if [[ -n "${embedding_pid}" ]]; then
+    kill "${embedding_pid}" 2>/dev/null || true
+  fi
+  if [[ -n "${rune_pid}" ]]; then
+    kill "${rune_pid}" 2>/dev/null || true
+  fi
+  wait "${embedding_pid}" "${rune_pid}" 2>/dev/null || true
+}
+trap cleanup EXIT INT TERM
+
+wait_for() {
+  local name="$1"
+  local url="$2"
+  local attempts="$3"
+  for ((attempt = 1; attempt <= attempts; attempt++)); do
+    if curl --fail --silent "${url}" >/dev/null 2>&1; then
+      return 0
+    fi
+    sleep 1
+  done
+  echo "${name} did not become ready at ${url}." >&2
+  return 1
+}
+
+"${rune_bin}" serve \
+  --host 127.0.0.1 \
+  --port 8080 \
+  --data-dir "${state_dir}/rune" \
+  >"${state_dir}/rune.log" 2>&1 &
+rune_pid="$!"
+
+(
+  cd "${demo_dir}"
+  "${python_bin}" -m uvicorn embedding_service.app:app --host 127.0.0.1 --port 8000
+) >"${state_dir}/embeddings.log" 2>&1 &
+embedding_pid="$!"
+
+wait_for "Rune" "http://127.0.0.1:8080/v1/health" 30
+wait_for "Embedding service" "http://127.0.0.1:8000/health" 300
+
+(
+  cd "${demo_dir}"
+  "${python_bin}" -m ingestion.ingest --reset
+)
+
+echo
+echo "Rune paper search is ready at http://127.0.0.1:3000"
+echo "Press Ctrl-C to stop all services."
+echo
+
+cd "${demo_dir}/frontend"
+npm run dev
