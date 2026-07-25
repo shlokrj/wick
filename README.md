@@ -17,6 +17,7 @@ wrapping another vector database.
 | Python SDK | Python 3.11+, httpx, Pydantic, and NumPy |
 | Demo frontend | Next.js 16, React 19, and TypeScript |
 | Embeddings | FastAPI and Sentence Transformers |
+| Benchmarking | Python, NumPy, psutil, and versioned JSON artifacts |
 | Local stack | Native processes or Docker Compose |
 | Testing | GoogleTest |
 | Storage | Fixed-size pages, a bounded clock buffer pool, redo WAL, and atomic compaction |
@@ -58,3 +59,13 @@ shows ranked results, metadata filters, and latency in a Next.js interface.
 
 See [the paper-search guide](examples/paper_search/README.md) for the one-command
 Docker workflow and native setup.
+
+## Benchmarks
+
+Rune includes a process-level benchmark harness that runs exact and HNSW
+collections through the public HTTP API. It generates seeded vectors, computes
+independent exact neighbors, records recall and latency, samples memory and
+disk use, and verifies unclean recovery.
+
+See [the benchmark guide](benchmarks/system/README.md) for the smoke, local, and
+full profiles and the reproducibility rules.
