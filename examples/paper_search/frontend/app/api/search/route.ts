@@ -23,6 +23,7 @@ type RuneMetadata = {
   year: number;
   field: string;
   source: string;
+  url?: string;
 };
 
 type RuneResult = {

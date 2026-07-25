@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "kind": "synthetic",
+  "label": "original Rune demo",
+  "records": 18,
+  "years": [2025, 2024, 2023, 2022, 2021, 2020],
+  "fields": [
+    "Animal biomechanics",
+    "Aquaculture behavior",
+    "Aquaculture vision",
+    "Computational biology",
+    "Database systems",
+    "Information retrieval",
+    "Marine ecology",
+    "Medical imaging",
+    "Precision livestock",
+    "Remote sensing",
+    "Robotics",
+    "Urban computing"
+  ],
+  "sources": [
+    "Applied ecology archive",
+    "Civic data review",
+    "Clinical AI notes",
+    "Coastal methods journal",
+    "Comparative motion reports",
+    "Earth data letters",
+    "Embodied systems workshop",
+    "Marine imaging notes",
+    "Molecular systems preprints",
+    "Rune demo proceedings",
+    "Systems research exchange"
+  ],
+  "default_query": "How does animal orientation affect image-based weight estimation?",
+  "attribution_label": "",
+  "attribution_url": "",
+  "license_label": "",
+  "license_url": "",
+  "generated_at": ""
+}

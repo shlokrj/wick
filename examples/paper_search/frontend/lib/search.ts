@@ -1,36 +1,6 @@
-export const DEMO_QUERY =
-  "How does animal orientation affect image-based weight estimation?";
+import { DEFAULT_CATALOG } from "./catalog";
 
-export const YEARS = [2025, 2024, 2023, 2022, 2021, 2020] as const;
-
-export const FIELDS = [
-  "Animal biomechanics",
-  "Aquaculture behavior",
-  "Aquaculture vision",
-  "Computational biology",
-  "Database systems",
-  "Information retrieval",
-  "Marine ecology",
-  "Medical imaging",
-  "Precision livestock",
-  "Remote sensing",
-  "Robotics",
-  "Urban computing",
-] as const;
-
-export const SOURCES = [
-  "Applied ecology archive",
-  "Civic data review",
-  "Clinical AI notes",
-  "Coastal methods journal",
-  "Comparative motion reports",
-  "Earth data letters",
-  "Embodied systems workshop",
-  "Marine imaging notes",
-  "Molecular systems preprints",
-  "Rune demo proceedings",
-  "Systems research exchange",
-] as const;
+export const DEMO_QUERY = DEFAULT_CATALOG.defaultQuery;
 
 export type SearchFilters = {
   year?: number;
@@ -104,31 +74,31 @@ function validateFilters(value: unknown): SearchFilters {
     if (
       typeof value.year !== "number" ||
       !Number.isInteger(value.year) ||
-      !YEARS.includes(value.year as (typeof YEARS)[number])
+      value.year < 1900 ||
+      value.year > 2100
     ) {
-      throw new SearchInputError("year is not in the demo corpus.");
+      throw new SearchInputError("year must be an integer between 1900 and 2100.");
     }
     filters.year = value.year;
   }
   if (value.field !== undefined) {
-    if (
-      typeof value.field !== "string" ||
-      !FIELDS.includes(value.field as (typeof FIELDS)[number])
-    ) {
-      throw new SearchInputError("field is not in the demo corpus.");
-    }
-    filters.field = value.field;
+    filters.field = validateFilterString(value.field, "field", 100);
   }
   if (value.source !== undefined) {
-    if (
-      typeof value.source !== "string" ||
-      !SOURCES.includes(value.source as (typeof SOURCES)[number])
-    ) {
-      throw new SearchInputError("source is not in the demo corpus.");
-    }
-    filters.source = value.source;
+    filters.source = validateFilterString(value.source, "source", 200);
   }
   return filters;
+}
+
+function validateFilterString(value: unknown, name: string, maxLength: number): string {
+  if (typeof value !== "string") {
+    throw new SearchInputError(`${name} must be a string.`);
+  }
+  const normalized = value.trim();
+  if (!normalized || normalized.length > maxLength) {
+    throw new SearchInputError(`${name} must be between 1 and ${maxLength} characters.`);
+  }
+  return normalized;
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {

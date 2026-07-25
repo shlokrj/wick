@@ -224,6 +224,18 @@ main {
   font-family: var(--display);
   font-size: 12px;
   font-weight: 500;
+  line-height: 1.6;
+}
+
+.intro-note a {
+  color: var(--teal);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 4px;
+  transition: color 160ms ease;
+}
+
+.intro-note a:hover {
+  color: var(--orange);
 }
 
 .search-section {

@@ -3,7 +3,11 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 
-import { DEMO_QUERY, FIELDS, SOURCES, YEARS } from "@/lib/search";
+import {
+  DEFAULT_CATALOG,
+  type CorpusCatalog,
+} from "@/lib/catalog";
+import { DEMO_QUERY } from "@/lib/search";
 
 type Filters = {
   year: string;
@@ -46,10 +50,19 @@ type SearchResponse = {
   };
 };
 
+type StatusResponse = {
+  ready: boolean;
+  records: number;
+  model: string | null;
+  dimensions: number | null;
+  catalog: CorpusCatalog;
+};
+
 const EMPTY_FILTERS: Filters = { year: "", field: "", source: "" };
 
 export default function Home() {
   const [query, setQuery] = useState(DEMO_QUERY);
+  const [catalog, setCatalog] = useState<CorpusCatalog>(DEFAULT_CATALOG);
   const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS);
   const [response, setResponse] = useState<SearchResponse | null>(null);
   const [error, setError] = useState("");
@@ -88,7 +101,23 @@ export default function Home() {
   useEffect(() => {
     if (!initialSearch.current) {
       initialSearch.current = true;
-      void runSearch(DEMO_QUERY, EMPTY_FILTERS);
+      void initialize();
+    }
+
+    async function initialize() {
+      let initialQuery = DEMO_QUERY;
+      try {
+        const statusResponse = await fetch("/api/status", { cache: "no-store" });
+        if (statusResponse.ok) {
+          const status = (await statusResponse.json()) as StatusResponse;
+          setCatalog(status.catalog);
+          initialQuery = status.catalog.defaultQuery;
+          setQuery(initialQuery);
+        }
+      } catch {
+        // Search below reports the actionable service error.
+      }
+      await runSearch(initialQuery, EMPTY_FILTERS);
     }
   }, []);
 
@@ -143,7 +172,19 @@ export default function Home() {
           <p>
             Ask a question. Rune finds related papers and filters them by year, field, and source.
           </p>
-          <p className="intro-note">A local demo with 18 original paper records.</p>
+          <p className="intro-note">
+            {catalog.records.toLocaleString()} {catalog.label}{" "}
+            {catalog.records === 1 ? "record" : "records"} indexed locally.
+            {catalog.attributionLabel && catalog.attributionUrl ? (
+              <>
+                {" "}
+                <a href={catalog.attributionUrl} target="_blank" rel="noreferrer">
+                  {catalog.attributionLabel}
+                </a>
+                .
+              </>
+            ) : null}
+          </p>
         </div>
       </section>
 
@@ -177,21 +218,21 @@ export default function Home() {
               id="year"
               label="Year"
               value={filters.year}
-              options={YEARS.map(String)}
+              options={catalog.years.map(String)}
               onChange={(year) => setFilters((current) => ({ ...current, year }))}
             />
             <FilterSelect
               id="field"
               label="Field"
               value={filters.field}
-              options={[...FIELDS]}
+              options={catalog.fields}
               onChange={(field) => setFilters((current) => ({ ...current, field }))}
             />
             <FilterSelect
               id="source"
               label="Source"
               value={filters.source}
-              options={[...SOURCES]}
+              options={catalog.sources}
               onChange={(source) => setFilters((current) => ({ ...current, source }))}
             />
             <button
@@ -299,7 +340,12 @@ export default function Home() {
             label="Embedding"
             value={response ? `${shortModel(response.model)} / ${response.dimensions}d` : "384 dimensions"}
           />
-          <SystemFact label="Corpus" value="18 original papers" />
+          <SystemFact
+            label="Corpus"
+            value={`${catalog.records.toLocaleString()} ${
+              catalog.kind === "public" ? "public papers" : "original papers"
+            }`}
+          />
         </dl>
       </section>
 

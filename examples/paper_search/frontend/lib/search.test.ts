@@ -15,15 +15,15 @@ describe("validateSearchRequest", () => {
     });
   });
 
-  it("accepts corpus filter values", () => {
+  it("accepts validated corpus filter values", () => {
     expect(
       validateSearchRequest({
         query: "fish mass",
         topK: 5,
         filters: {
           year: 2024,
-          field: "Aquaculture vision",
-          source: "Rune demo proceedings",
+          field: " cs.AI ",
+          source: " arXiv ",
         },
       }),
     ).toEqual({
@@ -31,8 +31,8 @@ describe("validateSearchRequest", () => {
       topK: 5,
       filters: {
         year: 2024,
-        field: "Aquaculture vision",
-        source: "Rune demo proceedings",
+        field: "cs.AI",
+        source: "arXiv",
       },
     });
   });
@@ -44,8 +44,9 @@ describe("validateSearchRequest", () => {
     { query: "valid", topK: 0 },
     { query: "valid", topK: 1.5 },
     { query: "valid", filters: [] },
-    { query: "valid", filters: { year: 1999 } },
-    { query: "valid", filters: { field: "Unknown" } },
+    { query: "valid", filters: { year: 1899 } },
+    { query: "valid", filters: { field: " " } },
+    { query: "valid", filters: { source: 42 } },
   ])("rejects invalid input %#", (value) => {
     expect(() => validateSearchRequest(value)).toThrow(SearchInputError);
   });

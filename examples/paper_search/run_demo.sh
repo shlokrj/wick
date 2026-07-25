@@ -7,6 +7,9 @@ repo_dir="$(cd "${demo_dir}/../.." && pwd)"
 rune_bin="${RUNE_BIN:-${repo_dir}/build/release/rune}"
 python_bin="${PYTHON_BIN:-${demo_dir}/.venv/bin/python}"
 state_dir="${demo_dir}/.demo-data"
+corpus_path="${PAPER_CORPUS_PATH:-${demo_dir}/data/papers.json}"
+catalog_path="${PAPER_CATALOG_PATH:-${demo_dir}/data/catalog.json}"
+skip_ingest="${PAPER_SKIP_INGEST:-0}"
 
 if [[ ! -x "${rune_bin}" ]]; then
   echo "Rune release binary not found at ${rune_bin}." >&2
@@ -25,6 +28,19 @@ if [[ ! -d "${demo_dir}/frontend/node_modules" ]]; then
   echo "Run: cd examples/paper_search/frontend && npm install" >&2
   exit 1
 fi
+
+if [[ ! -f "${corpus_path}" ]]; then
+  echo "Paper corpus not found at ${corpus_path}." >&2
+  exit 1
+fi
+
+if [[ ! -f "${catalog_path}" ]]; then
+  echo "Paper catalog not found at ${catalog_path}." >&2
+  exit 1
+fi
+
+corpus_path="$(cd "$(dirname "${corpus_path}")" && pwd)/$(basename "${corpus_path}")"
+catalog_path="$(cd "$(dirname "${catalog_path}")" && pwd)/$(basename "${catalog_path}")"
 
 mkdir -p "${state_dir}"
 
@@ -72,10 +88,12 @@ embedding_pid="$!"
 wait_for "Rune" "http://127.0.0.1:8080/v1/health" 30
 wait_for "Embedding service" "http://127.0.0.1:8000/health" 300
 
-(
-  cd "${demo_dir}"
-  "${python_bin}" -m ingestion.ingest --reset
-)
+if [[ "${skip_ingest}" != "1" ]]; then
+  (
+    cd "${demo_dir}"
+    "${python_bin}" -m ingestion.ingest --corpus "${corpus_path}" --reset
+  )
+fi
 
 echo
 echo "Rune paper search is ready at http://127.0.0.1:3000"
@@ -83,4 +101,4 @@ echo "Press Ctrl-C to stop all services."
 echo
 
 cd "${demo_dir}/frontend"
-npm run dev
+PAPER_CATALOG_PATH="${catalog_path}" npm run dev
