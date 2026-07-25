@@ -37,6 +37,7 @@ add_library(
     src/index/vector_index.cpp
     src/metadata.cpp
     src/service/rune_service.cpp
+    src/storage/page.cpp
     src/storage/serializer.cpp
     src/storage/storage_engine.cpp
     src/vector/distance.cpp
@@ -99,6 +100,7 @@ if(BUILD_TESTING)
     tests/hnsw_index_test.cpp
     tests/metadata_test.cpp
     tests/service_test.cpp
+    tests/storage/page_test.cpp
     tests/storage/serializer_test.cpp
     tests/storage/storage_engine_test.cpp
     tests/validation_test.cpp
