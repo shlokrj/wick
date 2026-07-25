@@ -304,7 +304,7 @@ TEST(RuneServiceTest, AggregatesStatusAndDeletesCollections) {
   EXPECT_EQ(after.allocated_records, 2U);
 }
 
-TEST(RuneServiceTest, SerializesConcurrentMutationsUntilFineGrainedLockingExists) {
+TEST(RuneServiceTest, SerializesConcurrentMutationsPerCollection) {
   constexpr std::size_t kThreadCount = 4;
   constexpr std::size_t kRecordsPerThread = 250;
   RuneService service;
@@ -333,6 +333,220 @@ TEST(RuneServiceTest, SerializesConcurrentMutationsUntilFineGrainedLockingExists
   ASSERT_TRUE(inspected);
   EXPECT_EQ(failures.load(std::memory_order_relaxed), 0U);
   EXPECT_EQ(inspected.value().active_records, kThreadCount * kRecordsPerThread);
+}
+
+TEST(RuneServiceTest, SearchesHnswDuringInsertAndDeleteStress) {
+  constexpr std::size_t kInitialRecords = 96;
+  constexpr std::size_t kInsertedRecords = 64;
+  constexpr std::size_t kDeletedRecords = 32;
+  constexpr std::size_t kReaderCount = 4;
+  constexpr std::size_t kSearchesPerReader = 120;
+  RuneService service;
+  ASSERT_TRUE(service.create_collection({
+      .name = "points",
+      .dimensions = 2,
+      .metric = DistanceMetric::kEuclidean,
+      .index = persistent_hnsw_config(),
+  }));
+  for (std::size_t point = 0; point < kInitialRecords; ++point) {
+    const std::array<float, 2> vector{
+        static_cast<float>(point), static_cast<float>(point % 7U)};
+    ASSERT_TRUE(service.insert(
+        "points", "point-" + std::to_string(point), vector,
+        rune::Metadata{{"ordinal", static_cast<std::int64_t>(point)}}));
+  }
+
+  std::atomic<bool> start{false};
+  std::atomic<std::size_t> failures{0};
+  std::vector<std::jthread> threads;
+  threads.reserve(kReaderCount + 1U);
+  for (std::size_t reader = 0; reader < kReaderCount; ++reader) {
+    threads.emplace_back([&service, &start, &failures, reader] {
+      while (!start.load(std::memory_order_acquire)) {
+        std::this_thread::yield();
+      }
+      for (std::size_t search_index = 0;
+           search_index < kSearchesPerReader; ++search_index) {
+        const std::array<float, 2> query{
+            static_cast<float>((reader + search_index) % 128U),
+            static_cast<float>(search_index % 7U)};
+        const auto searched = service.search(
+            "points", query, 10, nullptr, {.ef_search = 32},
+            {.include_vector = true, .include_metadata = true});
+        if (!searched) {
+          failures.fetch_add(1, std::memory_order_relaxed);
+          continue;
+        }
+        for (const auto& result : searched.value()) {
+          if (!result.vector || result.vector->size() != 2U ||
+              !result.metadata ||
+              !result.metadata->contains("ordinal")) {
+            failures.fetch_add(1, std::memory_order_relaxed);
+          }
+        }
+      }
+    });
+  }
+  threads.emplace_back([&service, &start, &failures] {
+    while (!start.load(std::memory_order_acquire)) {
+      std::this_thread::yield();
+    }
+    for (std::size_t point = kInitialRecords;
+         point < kInitialRecords + kInsertedRecords; ++point) {
+      const std::array<float, 2> vector{
+          static_cast<float>(point), static_cast<float>(point % 7U)};
+      if (!service.insert(
+              "points", "point-" + std::to_string(point), vector,
+              rune::Metadata{
+                  {"ordinal", static_cast<std::int64_t>(point)}})) {
+        failures.fetch_add(1, std::memory_order_relaxed);
+      }
+      if (point < kInitialRecords + kDeletedRecords &&
+          !service.delete_record(
+              "points", "point-" +
+                            std::to_string(point - kInitialRecords))) {
+        failures.fetch_add(1, std::memory_order_relaxed);
+      }
+    }
+  });
+
+  start.store(true, std::memory_order_release);
+  threads.clear();
+
+  const auto inspected = service.get_collection("points");
+  ASSERT_TRUE(inspected);
+  EXPECT_EQ(failures.load(std::memory_order_relaxed), 0U);
+  EXPECT_EQ(inspected.value().allocated_records,
+            kInitialRecords + kInsertedRecords);
+  EXPECT_EQ(inspected.value().active_records,
+            kInitialRecords + kInsertedRecords - kDeletedRecords);
+}
+
+TEST(RuneServiceTest, CoordinatesCollectionDeletionWithActiveSearches) {
+  constexpr std::size_t kRecordCount = 5'000;
+  constexpr std::size_t kReaderCount = 8;
+  RuneService service;
+  ASSERT_TRUE(service.create_collection({
+      .name = "records",
+      .dimensions = 4,
+      .metric = DistanceMetric::kEuclidean,
+  }));
+  for (std::size_t record = 0; record < kRecordCount; ++record) {
+    const std::array<float, 4> vector{
+        static_cast<float>(record), static_cast<float>(record % 11U),
+        static_cast<float>(record % 17U), static_cast<float>(record % 23U)};
+    ASSERT_TRUE(service.insert(
+        "records", "record-" + std::to_string(record), vector));
+  }
+
+  std::atomic<bool> start{false};
+  std::atomic<std::size_t> ready{0};
+  std::atomic<std::size_t> failures{0};
+  std::vector<std::jthread> readers;
+  readers.reserve(kReaderCount);
+  for (std::size_t reader = 0; reader < kReaderCount; ++reader) {
+    readers.emplace_back([&service, &start, &ready, &failures, reader] {
+      ready.fetch_add(1, std::memory_order_release);
+      while (!start.load(std::memory_order_acquire)) {
+        std::this_thread::yield();
+      }
+      const std::array<float, 4> query{
+          static_cast<float>(reader), 0.0F, 0.0F, 0.0F};
+      const auto searched = service.search(
+          "records", query, 20, nullptr, {},
+          {.include_vector = true, .include_metadata = false});
+      if (searched) {
+        for (const auto& result : searched.value()) {
+          if (!result.vector || result.vector->size() != 4U) {
+            failures.fetch_add(1, std::memory_order_relaxed);
+          }
+        }
+      } else if (searched.error().code != ErrorCode::kCollectionNotFound) {
+        failures.fetch_add(1, std::memory_order_relaxed);
+      }
+    });
+  }
+  while (ready.load(std::memory_order_acquire) != kReaderCount) {
+    std::this_thread::yield();
+  }
+
+  start.store(true, std::memory_order_release);
+  ASSERT_TRUE(service.delete_collection("records"));
+  readers.clear();
+
+  EXPECT_EQ(failures.load(std::memory_order_relaxed), 0U);
+  EXPECT_EQ(service.status().collections, 0U);
+  const std::array<float, 4> query{};
+  const auto after_delete = service.search("records", query, 1);
+  ASSERT_FALSE(after_delete);
+  EXPECT_EQ(after_delete.error().code, ErrorCode::kCollectionNotFound);
+}
+
+TEST(RuneServiceTest, CloseCoordinatesWithDurableWriters) {
+  constexpr std::size_t kWriterCount = 4;
+  constexpr std::size_t kAttemptsPerWriter = 50;
+  TempDataDirectory data_directory;
+  auto opened = RuneService::open(data_directory.path());
+  ASSERT_TRUE(opened);
+  ASSERT_TRUE(opened.value()->create_collection({
+      .name = "records",
+      .dimensions = 2,
+      .metric = DistanceMetric::kEuclidean,
+  }));
+
+  std::atomic<bool> start{false};
+  std::atomic<std::size_t> attempts{0};
+  std::atomic<std::size_t> successes{0};
+  std::atomic<std::size_t> unexpected_failures{0};
+  std::vector<std::jthread> writers;
+  writers.reserve(kWriterCount);
+  for (std::size_t writer = 0; writer < kWriterCount; ++writer) {
+    writers.emplace_back([&service = *opened.value(), &start, &attempts,
+                          &successes, &unexpected_failures, writer] {
+      while (!start.load(std::memory_order_acquire)) {
+        std::this_thread::yield();
+      }
+      for (std::size_t index = 0; index < kAttemptsPerWriter; ++index) {
+        attempts.fetch_add(1, std::memory_order_release);
+        const std::array<float, 2> vector{
+            static_cast<float>(writer), static_cast<float>(index)};
+        const auto inserted = service.insert(
+            "records", "record-" + std::to_string(writer) + "-" +
+                           std::to_string(index),
+            vector);
+        if (inserted) {
+          successes.fetch_add(1, std::memory_order_relaxed);
+        } else if (inserted.error().code != ErrorCode::kStorageError) {
+          unexpected_failures.fetch_add(1, std::memory_order_relaxed);
+        }
+      }
+    });
+  }
+
+  start.store(true, std::memory_order_release);
+  while (attempts.load(std::memory_order_acquire) < kWriterCount) {
+    std::this_thread::yield();
+  }
+  ASSERT_TRUE(opened.value()->close());
+  writers.clear();
+
+  EXPECT_EQ(unexpected_failures.load(std::memory_order_relaxed), 0U);
+  EXPECT_EQ(opened.value()->status().allocated_records,
+            successes.load(std::memory_order_relaxed));
+  constexpr std::array<float, 2> kRejectedVector{};
+  const auto rejected =
+      opened.value()->insert("records", "after-close", kRejectedVector);
+  ASSERT_FALSE(rejected);
+  EXPECT_EQ(rejected.error().code, ErrorCode::kStorageError);
+  ASSERT_TRUE(opened.value()->close());
+  opened.value().reset();
+
+  auto reopened = RuneService::open(data_directory.path());
+  ASSERT_TRUE(reopened);
+  const auto inspected = reopened.value()->get_collection("records");
+  ASSERT_TRUE(inspected);
+  EXPECT_EQ(inspected.value().allocated_records,
+            successes.load(std::memory_order_relaxed));
 }
 
 TEST(RuneServiceTest, RestoresPersistentCollectionsAndRecordLifecycle) {
