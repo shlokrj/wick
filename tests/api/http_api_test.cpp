@@ -2,12 +2,14 @@
 #include <httplib.h>
 #include <nlohmann/json.hpp>
 
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include "rune/api/http_server.hpp"
 #include "rune/service/rune_service.hpp"
@@ -354,6 +356,106 @@ TEST_F(HttpApiTest, CreatesAndSearchesHnswCollections) {
   ASSERT_TRUE(invalid);
   EXPECT_EQ(invalid->status, 422);
   EXPECT_EQ(parse_body(invalid)["error"]["code"], "INVALID_ARGUMENT");
+}
+
+TEST_F(HttpApiTest, ServesConcurrentSearchAndInsertRequests) {
+  constexpr std::size_t kInitialRecords = 40;
+  constexpr std::size_t kInsertedRecords = 30;
+  constexpr std::size_t kReaderCount = 4;
+  constexpr std::size_t kSearchesPerReader = 30;
+  auto setup = client();
+  ASSERT_TRUE(create_collection(setup, "points", 2, "euclidean"));
+  for (std::size_t point = 0; point < kInitialRecords; ++point) {
+    const Json record{
+        {"id", "point-" + std::to_string(point)},
+        {"vector", {static_cast<double>(point),
+                    static_cast<double>(point % 7U)}},
+        {"metadata", {{"ordinal", point}}},
+    };
+    const auto inserted = setup.Post(
+        "/v1/collections/points/records", record.dump(), "application/json");
+    ASSERT_TRUE(inserted);
+    ASSERT_EQ(inserted->status, 201);
+  }
+
+  std::atomic<bool> start{false};
+  std::atomic<std::size_t> failures{0};
+  std::vector<std::jthread> threads;
+  threads.reserve(kReaderCount + 1U);
+  for (std::size_t reader = 0; reader < kReaderCount; ++reader) {
+    threads.emplace_back([this, &start, &failures, reader] {
+      auto http = client();
+      while (!start.load(std::memory_order_acquire)) {
+        std::this_thread::yield();
+      }
+      try {
+        for (std::size_t search_index = 0;
+             search_index < kSearchesPerReader; ++search_index) {
+          const Json request{
+              {"vector",
+               {static_cast<double>((reader + search_index) % 64U), 0.0}},
+              {"top_k", 5},
+              {"include_vector", true},
+              {"include_metadata", true},
+          };
+          const auto searched = http.Post(
+              "/v1/collections/points/search", request.dump(),
+              "application/json");
+          if (!searched || searched->status != 200) {
+            failures.fetch_add(1, std::memory_order_relaxed);
+            continue;
+          }
+          const Json results = parse_body(searched)["results"];
+          if (results.empty()) {
+            failures.fetch_add(1, std::memory_order_relaxed);
+          }
+          for (const auto& result : results) {
+            if (!result.contains("vector") ||
+                !result.contains("metadata")) {
+              failures.fetch_add(1, std::memory_order_relaxed);
+            }
+          }
+        }
+      } catch (...) {
+        failures.fetch_add(1, std::memory_order_relaxed);
+      }
+    });
+  }
+  threads.emplace_back([this, &start, &failures] {
+    auto http = client();
+    while (!start.load(std::memory_order_acquire)) {
+      std::this_thread::yield();
+    }
+    try {
+      for (std::size_t point = kInitialRecords;
+           point < kInitialRecords + kInsertedRecords; ++point) {
+        const Json record{
+            {"id", "point-" + std::to_string(point)},
+            {"vector", {static_cast<double>(point),
+                        static_cast<double>(point % 7U)}},
+            {"metadata", {{"ordinal", point}}},
+        };
+        const auto inserted =
+            http.Post("/v1/collections/points/records", record.dump(),
+                      "application/json");
+        if (!inserted || inserted->status != 201) {
+          failures.fetch_add(1, std::memory_order_relaxed);
+        }
+      }
+    } catch (...) {
+      failures.fetch_add(1, std::memory_order_relaxed);
+    }
+  });
+
+  start.store(true, std::memory_order_release);
+  threads.clear();
+
+  EXPECT_EQ(failures.load(std::memory_order_relaxed), 0U);
+  const auto inspected = setup.Get("/v1/collections/points");
+  ASSERT_TRUE(inspected);
+  ASSERT_EQ(inspected->status, 200);
+  EXPECT_EQ(parse_body(inspected)["collection"]["active_records"],
+            kInitialRecords + kInsertedRecords);
 }
 
 TEST_F(HttpApiTest, ReturnsStructuredRequestValidationErrors) {
