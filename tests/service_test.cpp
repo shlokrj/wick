@@ -736,6 +736,62 @@ TEST(RuneServiceTest, CompactsTombstonesAndRebuildsHnswDurably) {
   EXPECT_EQ(recovered_search.value()[0].external_id, "point-99");
 }
 
+TEST(RuneServiceTest, CoordinatesCompactionWithConcurrentSearches) {
+  TempDataDirectory data_directory;
+  auto opened = RuneService::open(data_directory.path());
+  ASSERT_TRUE(opened);
+  ASSERT_TRUE(opened.value()->create_collection({
+      .name = "points",
+      .dimensions = 2,
+      .metric = DistanceMetric::kEuclidean,
+      .index = persistent_hnsw_config(),
+  }));
+  for (std::size_t point = 0; point < 300; ++point) {
+    ASSERT_TRUE(opened.value()->insert(
+        "points", "point-" + std::to_string(point),
+        std::array<float, 2>{static_cast<float>(point), 1.0F}));
+  }
+  for (std::size_t point = 0; point < 200; ++point) {
+    ASSERT_TRUE(opened.value()->delete_record(
+        "points", "point-" + std::to_string(point)));
+  }
+
+  std::atomic_bool stop{false};
+  std::atomic<std::size_t> searches{0};
+  std::atomic<std::size_t> failures{0};
+  std::vector<std::jthread> readers;
+  for (std::size_t thread = 0; thread < 4; ++thread) {
+    readers.emplace_back([&] {
+      constexpr std::array<float, 2> kQuery{299.0F, 1.0F};
+      while (!stop.load(std::memory_order_acquire)) {
+        auto result = opened.value()->search("points", kQuery, 5);
+        if (!result || result.value().empty() ||
+            result.value()[0].external_id != "point-299") {
+          failures.fetch_add(1, std::memory_order_relaxed);
+        }
+        searches.fetch_add(1, std::memory_order_relaxed);
+      }
+    });
+  }
+  while (searches.load(std::memory_order_acquire) < 20U) {
+    std::this_thread::yield();
+  }
+
+  auto compacted = opened.value()->compact_collection("points");
+  stop.store(true, std::memory_order_release);
+  readers.clear();
+
+  ASSERT_TRUE(compacted);
+  EXPECT_EQ(failures.load(std::memory_order_relaxed), 0U);
+  EXPECT_GT(searches.load(std::memory_order_relaxed), 20U);
+  EXPECT_EQ(compacted.value().records_reclaimed, 200U);
+  const auto inspected = opened.value()->get_collection("points");
+  ASSERT_TRUE(inspected);
+  EXPECT_EQ(inspected.value().active_records, 100U);
+  EXPECT_EQ(inspected.value().allocated_records, 100U);
+  EXPECT_EQ(inspected.value().tombstone_records, 0U);
+}
+
 TEST(RuneServiceTest, RebuildsAndReplacesMissingHnswSnapshot) {
   TempDataDirectory data_directory;
   create_persistent_hnsw(data_directory.path(), 32);
