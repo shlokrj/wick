@@ -1,6 +1,7 @@
 #pragma once
 
 #include <chrono>
+#include <optional>
 #include <vector>
 
 #include "rune/metadata.hpp"
@@ -17,10 +18,17 @@ struct Record {
   bool deleted{false};
 };
 
+struct SearchProjection {
+  bool include_vector{false};
+  bool include_metadata{false};
+};
+
 struct SearchResult {
   InternalId internal_id;
   ExternalId external_id;
   double distance;
+  std::optional<std::vector<float>> vector;
+  std::optional<Metadata> metadata;
 };
 
 }  // namespace rune

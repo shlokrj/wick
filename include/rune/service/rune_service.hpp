@@ -69,6 +69,8 @@ class RuneService {
                                                           const FilterExpression* filter =
                                                               nullptr,
                                                           const index::SearchOptions& options =
+                                                              {},
+                                                          const SearchProjection& projection =
                                                               {}) const;
 
   [[nodiscard]] DatabaseStatus status() const;

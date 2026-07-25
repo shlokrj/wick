@@ -295,7 +295,8 @@ Result<std::vector<SearchResult>> RuneService::search(std::string_view collectio
                                                       std::span<const float> query,
                                                       std::size_t top_k,
                                                       const FilterExpression* filter,
-                                                      const index::SearchOptions& options) const {
+                                                      const index::SearchOptions& options,
+                                                      const SearchProjection& projection) const {
   std::shared_lock registry_lock(registry_mutex_);
   if (closed_) {
     return Result<std::vector<SearchResult>>::failure(service_closed());
@@ -307,7 +308,8 @@ Result<std::vector<SearchResult>> RuneService::search(std::string_view collectio
   std::shared_lock collection_lock(iterator->second->mutex);
   const Collection& in_memory_collection = iterator->second->collection;
   registry_lock.unlock();
-  return in_memory_collection.search(query, top_k, filter, options);
+  return in_memory_collection.search(query, top_k, filter, options,
+                                     projection);
 }
 
 DatabaseStatus RuneService::status() const {

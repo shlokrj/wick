@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -294,7 +295,8 @@ Result<std::vector<std::byte>> Collection::serialize_index(
 Result<std::vector<SearchResult>> Collection::search(std::span<const float> query,
                                                      std::size_t top_k,
                                                      const FilterExpression* filter,
-                                                     const index::SearchOptions& options) const {
+                                                     const index::SearchOptions& options,
+                                                     const SearchProjection& projection) const {
   if (top_k == 0) {
     return Result<std::vector<SearchResult>>::failure(
         {ErrorCode::kInvalidTopK, "top_k must be greater than zero"});
@@ -327,6 +329,14 @@ Result<std::vector<SearchResult>> Collection::search(std::span<const float> quer
         .internal_id = candidate.internal_id,
         .external_id = records_[record_index].external_id,
         .distance = candidate.distance,
+        .vector = projection.include_vector
+                      ? std::optional<std::vector<float>>(
+                            records_[record_index].vector)
+                      : std::nullopt,
+        .metadata = projection.include_metadata
+                        ? std::optional<Metadata>(
+                              records_[record_index].metadata)
+                        : std::nullopt,
     });
   }
 

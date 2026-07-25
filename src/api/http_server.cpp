@@ -550,7 +550,11 @@ void search(RuneService& service, std::string_view collection,
   const auto started = std::chrono::steady_clock::now();
   const auto searched =
       service.search(collection, std::move(vector).value(), top_k.value(),
-                     filter ? &*filter : nullptr, search_options);
+                     filter ? &*filter : nullptr, search_options,
+                     {
+                         .include_vector = include_vector.value(),
+                         .include_metadata = include_metadata.value(),
+                     });
   if (!searched) {
     respond_error(response, searched.error());
     return;
@@ -563,19 +567,25 @@ void search(RuneService& service, std::string_view collection,
         {"internal_id", result.internal_id.value},
         {"distance", result.distance},
     };
-    if (include_vector.value() || include_metadata.value()) {
-      const auto record = service.get_record(collection, result.external_id);
-      if (!record) {
-        respond_error(response, {ErrorCode::kInternalError,
-                                 "search result could not be resolved to an active record"});
+    if (include_vector.value()) {
+      if (!result.vector) {
+        respond_error(
+            response,
+            {ErrorCode::kInternalError,
+             "search result is missing its requested vector snapshot"});
         return;
       }
-      if (include_vector.value()) {
-        item["vector"] = record.value().vector;
+      item["vector"] = *result.vector;
+    }
+    if (include_metadata.value()) {
+      if (!result.metadata) {
+        respond_error(
+            response,
+            {ErrorCode::kInternalError,
+             "search result is missing its requested metadata snapshot"});
+        return;
       }
-      if (include_metadata.value()) {
-        item["metadata"] = metadata_json(record.value().metadata);
-      }
+      item["metadata"] = metadata_json(*result.metadata);
     }
     results.push_back(std::move(item));
   }
@@ -594,10 +604,6 @@ class HttpServer::Impl {
  public:
   explicit Impl(RuneService& service) : service_(service) {
     server_.set_payload_max_length(kMaxRequestBytes);
-    // A search that includes vectors currently resolves result records after
-    // candidate search. Keep Phase 2 requests serialized until collection-level
-    // read snapshots are introduced with the Phase 8 concurrency model.
-    server_.new_task_queue = [] { return new httplib::ThreadPool(1); };
 
     server_.Get("/v1/health", [](const httplib::Request&, httplib::Response& response) {
       respond_json(response, httplib::StatusCode::OK_200,

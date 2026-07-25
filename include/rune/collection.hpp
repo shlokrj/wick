@@ -91,6 +91,8 @@ class Collection {
                                                           const FilterExpression* filter =
                                                               nullptr,
                                                           const index::SearchOptions& options =
+                                                              {},
+                                                          const SearchProjection& projection =
                                                               {}) const;
 
   [[nodiscard]] const CollectionConfig& config() const noexcept { return config_; }
