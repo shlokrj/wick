@@ -1,10 +1,10 @@
 function(rune_enable_sanitizers target)
-  if(NOT RUNE_ENABLE_SANITIZERS)
+  if(NOT RUNE_ENABLE_SANITIZERS AND NOT RUNE_ENABLE_THREAD_SANITIZER)
     return()
   endif()
 
   if(MSVC)
-    message(FATAL_ERROR "RUNE_ENABLE_SANITIZERS is not supported with MSVC")
+    message(FATAL_ERROR "Rune sanitizers are not supported with MSVC")
   endif()
 
   get_target_property(target_type "${target}" TYPE)
@@ -14,16 +14,12 @@ function(rune_enable_sanitizers target)
     set(sanitizer_scope PUBLIC)
   endif()
 
-  target_compile_options(
-    "${target}"
-    "${sanitizer_scope}"
-    -fsanitize=address,undefined
-    -fno-omit-frame-pointer
-  )
-  target_link_options(
-    "${target}"
-    "${sanitizer_scope}"
-    -fsanitize=address,undefined
-    -fno-omit-frame-pointer
-  )
+  if(RUNE_ENABLE_THREAD_SANITIZER)
+    set(sanitizer_flags -fsanitize=thread -fno-omit-frame-pointer)
+  else()
+    set(sanitizer_flags -fsanitize=address,undefined -fno-omit-frame-pointer)
+  endif()
+
+  target_compile_options("${target}" "${sanitizer_scope}" ${sanitizer_flags})
+  target_link_options("${target}" "${sanitizer_scope}" ${sanitizer_flags})
 endfunction()

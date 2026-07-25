@@ -13,7 +13,12 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 option(RUNE_WARNINGS_AS_ERRORS "Treat Rune compiler warnings as errors" OFF)
 option(RUNE_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
+option(RUNE_ENABLE_THREAD_SANITIZER "Enable ThreadSanitizer" OFF)
 option(RUNE_BUILD_BENCHMARKS "Build Rune's reproducible benchmark programs" OFF)
+
+if(RUNE_ENABLE_SANITIZERS AND RUNE_ENABLE_THREAD_SANITIZER)
+  message(FATAL_ERROR "ASan/UBSan and ThreadSanitizer cannot be enabled together")
+endif()
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 include(CompilerWarnings)

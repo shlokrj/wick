@@ -41,3 +41,18 @@ jobs:
 
       - name: test
         run: ctest --preset asan
+
+  thread-sanitizer:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: configure
+        run: cmake --preset tsan -DRUNE_WARNINGS_AS_ERRORS=ON
+
+      - name: build
+        run: cmake --build --preset tsan --parallel
+
+      - name: test
+        run: ctest --preset tsan

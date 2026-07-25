@@ -27,6 +27,15 @@
       }
     },
     {
+      "name": "tsan",
+      "displayName": "Debug build with ThreadSanitizer",
+      "inherits": "dev",
+      "binaryDir": "${sourceDir}/build/tsan",
+      "cacheVariables": {
+        "RUNE_ENABLE_THREAD_SANITIZER": "ON"
+      }
+    },
+    {
       "name": "release",
       "displayName": "Release build",
       "inherits": "dev",
@@ -47,6 +56,10 @@
       "configurePreset": "asan"
     },
     {
+      "name": "tsan",
+      "configurePreset": "tsan"
+    },
+    {
       "name": "release",
       "configurePreset": "release"
     }
@@ -62,6 +75,13 @@
     {
       "name": "asan",
       "configurePreset": "asan",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "tsan",
+      "configurePreset": "tsan",
       "output": {
         "outputOnFailure": true
       }
