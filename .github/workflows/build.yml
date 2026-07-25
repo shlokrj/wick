@@ -86,3 +86,55 @@ jobs:
       - name: test
         working-directory: clients/python
         run: pytest -m 'not integration'
+
+  paper-search-demo:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            clients/python/pyproject.toml
+            examples/paper_search/pyproject.toml
+
+      - name: install Python checks
+        run: python -m pip install -e ./clients/python -e './examples/paper_search[dev]'
+
+      - name: lint Python
+        working-directory: examples/paper_search
+        run: |
+          ruff format --check embedding_service ingestion tests
+          ruff check embedding_service ingestion tests
+
+      - name: type check Python
+        working-directory: examples/paper_search
+        run: mypy embedding_service ingestion
+
+      - name: test Python
+        working-directory: examples/paper_search
+        run: pytest
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: examples/paper_search/frontend/package-lock.json
+
+      - name: install frontend
+        working-directory: examples/paper_search/frontend
+        run: npm ci
+
+      - name: check frontend
+        working-directory: examples/paper_search/frontend
+        run: |
+          npm run lint
+          npm test
+          npm run build
+          npm audit --omit=dev
+
+      - name: validate Compose
+        run: docker compose -f examples/paper_search/docker-compose.yml config --quiet
