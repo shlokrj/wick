@@ -164,3 +164,107 @@ def test_resets_creates_and_populates_the_demo_collection() -> None:
     ]
     assert inserted == ["one", "two"]
     assert requests[-1][:2] == ("POST", "/v1/flush")
+
+
+def test_resumes_after_a_verified_corpus_prefix() -> None:
+    inserted_ids: list[str] = []
+    embedded_titles: list[str] = []
+    papers = [paper("one"), paper("two"), paper("three")]
+
+    collection = {
+        "name": COLLECTION_NAME,
+        "dimensions": 2,
+        "distance_metric": "cosine",
+        "index": {
+            "type": "hnsw",
+            "m": 8,
+            "ef_construction": 32,
+            "ef_search": 64,
+            "seed": 42,
+        },
+        "active_records": 2,
+        "allocated_records": 2,
+        "tombstone_records": 0,
+        "tombstone_ratio": 0.0,
+        "index_recovery": "loaded",
+    }
+
+    def embedding_handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        embedded_titles.extend(body["texts"])
+        return httpx.Response(
+            200,
+            json={
+                "embeddings": [[0.8, 0.6] for _ in body["texts"]],
+                "model": "test/two-dimensional",
+                "dimensions": 2,
+            },
+        )
+
+    def rune_handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET" and request.url.path == "/v1/collections/papers":
+            return httpx.Response(200, json={"collection": collection})
+        if request.method == "GET" and "/records/" in request.url.path:
+            record_id = request.url.path.rsplit("/", 1)[-1]
+            internal_id = {"one": 0, "two": 1}[record_id]
+            return httpx.Response(
+                200,
+                json={
+                    "record": {
+                        "id": record_id,
+                        "internal_id": internal_id,
+                        "vector": [0.8, 0.6],
+                        "metadata": {},
+                        "created_at_unix_ms": 1,
+                    }
+                },
+            )
+        if request.method == "POST" and request.url.path == "/v1/collections":
+            return httpx.Response(
+                409,
+                json={
+                    "error": {
+                        "code": "COLLECTION_ALREADY_EXISTS",
+                        "message": "collection already exists",
+                    }
+                },
+            )
+        if request.url.path.endswith("/records/batch"):
+            body = json.loads(request.content)
+            inserted_ids.extend(record["id"] for record in body["records"])
+            return httpx.Response(
+                201,
+                json={
+                    "records": [
+                        {"id": record["id"], "internal_id": index + 2}
+                        for index, record in enumerate(body["records"])
+                    ]
+                },
+            )
+        if request.url.path == "/v1/flush":
+            return httpx.Response(200, json={"flushed": True})
+        raise AssertionError(f"unexpected Rune request: {request.method} {request.url.path}")
+
+    with (
+        httpx.Client(
+            base_url="http://embeddings.test",
+            transport=httpx.MockTransport(embedding_handler),
+        ) as embedding_client,
+        RuneClient(
+            "http://rune.test",
+            transport=httpx.MockTransport(rune_handler),
+        ) as rune,
+    ):
+        result = ingest_corpus(
+            rune,
+            embedding_client,
+            papers,
+            reset=False,
+            resume=True,
+            batch_size=2,
+        )
+
+    assert result.records == 3
+    assert inserted_ids == ["three"]
+    assert len(embedded_titles) == 1
+    assert "Fish posture and size" in embedded_titles[0]

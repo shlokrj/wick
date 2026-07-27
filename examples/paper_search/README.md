@@ -126,7 +126,18 @@ PAPER_CATALOG_PATH=.demo-data/arxiv-catalog.json \
 ```
 
 The first run embeds and indexes all records, and prints progress every 1,000
-papers. Later runs can reuse the persistent Rune data:
+papers. If that first run is interrupted, resume the same ordered corpus after
+the last verified record:
+
+```console
+PAPER_CORPUS_PATH=.demo-data/arxiv-papers.json \
+PAPER_CATALOG_PATH=.demo-data/arxiv-catalog.json \
+PAPER_RESUME=1 \
+./run_demo.sh
+```
+
+Resume mode refuses collections with deleted records or a mismatched corpus
+prefix. Later runs can reuse a complete persistent Rune collection:
 
 ```console
 PAPER_CORPUS_PATH=.demo-data/arxiv-papers.json \
@@ -230,3 +241,5 @@ Transformer.
   stays fast. Use the snapshot workflow for a real 100,000-paper search.
 - If a large corpus was already indexed, set `PAPER_SKIP_INGEST=1` so the
   launcher reuses it instead of rebuilding the collection.
+- If a large import stopped partway through, keep the corpus unchanged and set
+  `PAPER_RESUME=1` to continue after the verified indexed prefix.

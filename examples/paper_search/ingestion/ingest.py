@@ -180,12 +180,43 @@ def prepare_collection(client: RuneClient, dimensions: int, *, reset: bool) -> N
             ) from None
 
 
+def find_resume_offset(client: RuneClient, papers: Sequence[Paper]) -> int:
+    try:
+        existing = client.get_collection(COLLECTION_NAME)
+    except CollectionNotFoundError:
+        return 0
+
+    if (
+        existing.tombstone_records != 0
+        or existing.active_records != existing.allocated_records
+    ):
+        raise ValueError("cannot resume a collection that contains deleted records")
+
+    offset = existing.active_records
+    if offset > len(papers):
+        raise ValueError(
+            f"cannot resume {offset} existing records from a {len(papers)}-record corpus"
+        )
+    if offset == 0:
+        return 0
+
+    checkpoints = [(0, papers[0]), (offset - 1, papers[offset - 1])]
+    for internal_id, paper in checkpoints:
+        record = client.get_record(COLLECTION_NAME, paper.id)
+        if record.id != paper.id or record.internal_id != internal_id:
+            raise ValueError(
+                "existing records are not the expected corpus prefix. Rerun with --reset."
+            )
+    return offset
+
+
 def ingest_corpus(
     rune: RuneClient,
     embedding_client: httpx.Client,
     papers: Sequence[Paper],
     *,
     reset: bool,
+    resume: bool = False,
     batch_size: int = 32,
     on_progress: Callable[[int, int], None] | None = None,
 ) -> IngestionResult:
@@ -193,12 +224,15 @@ def ingest_corpus(
         raise ValueError("cannot ingest an empty corpus")
     if not 1 <= batch_size <= MAX_EMBEDDING_BATCH:
         raise ValueError(f"batch_size must be between 1 and {MAX_EMBEDDING_BATCH}")
+    if reset and resume:
+        raise ValueError("reset and resume cannot be used together")
 
     model: str | None = None
     dimensions: int | None = None
-    inserted = 0
+    inserted = find_resume_offset(rune, papers) if resume else 0
+    first_offset = inserted
 
-    for offset in range(0, len(papers), batch_size):
+    for offset in range(first_offset, len(papers), batch_size):
         batch = papers[offset : offset + batch_size]
         result = embed_document_batch(
             embedding_client,
@@ -217,6 +251,14 @@ def ingest_corpus(
         ]
         rune.insert_batch(collection=COLLECTION_NAME, records=records)
         inserted += len(records)
+        if on_progress is not None:
+            on_progress(inserted, len(papers))
+
+    if dimensions is None and inserted == len(papers):
+        result = embed_document_batch(embedding_client, papers[-1:])
+        dimensions = result.dimensions
+        model = result.model
+        prepare_collection(rune, dimensions, reset=False)
         if on_progress is not None:
             on_progress(inserted, len(papers))
 
@@ -242,6 +284,11 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="delete and recreate only the demo's papers collection",
     )
+    parser.add_argument(
+        "--resume",
+        action="store_true",
+        help="continue an unchanged corpus after its last verified indexed record",
+    )
     return parser.parse_args()
 
 
@@ -265,6 +312,7 @@ def main() -> None:
             embedding_client,
             papers,
             reset=args.reset,
+            resume=args.resume,
             batch_size=args.batch_size,
             on_progress=show_progress,
         )
