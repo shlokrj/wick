@@ -188,4 +188,14 @@ jobs:
           npm audit --omit=dev
 
       - name: validate Compose
-        run: docker compose -f examples/paper_search/docker-compose.yml config --quiet
+        run: |
+          docker compose -f examples/paper_search/docker-compose.yml config --quiet
+          WICK_DOMAIN=wick.example.com PAPER_DATA_DIR=./.demo-data \
+            docker compose \
+              -f examples/paper_search/docker-compose.production.yml \
+              config --quiet
+          docker run --rm \
+            -e WICK_DOMAIN=wick.example.com \
+            -v "$PWD/examples/paper_search/Caddyfile:/etc/caddy/Caddyfile:ro" \
+            caddy:2-alpine \
+            caddy validate --config /etc/caddy/Caddyfile

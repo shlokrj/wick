@@ -1,0 +1,128 @@
+name: wick
+
+services:
+  wick:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    command:
+      - serve
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8080"
+      - --data-dir
+      - /var/lib/rune
+    expose:
+      - "8080"
+    volumes:
+      - wick-data:/var/lib/rune
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:8080/v1/health"]
+      interval: 5s
+      timeout: 2s
+      retries: 20
+    restart: unless-stopped
+
+  embeddings:
+    build:
+      context: ../..
+      dockerfile: examples/paper_search/embedding_service/Dockerfile
+    environment:
+      EMBEDDING_MODEL: sentence-transformers/all-MiniLM-L6-v2
+      HF_HOME: /models
+    expose:
+      - "8000"
+    volumes:
+      - model-cache:/models
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 60
+      start_period: 20s
+    restart: unless-stopped
+
+  ingest:
+    build:
+      context: ../..
+      dockerfile: examples/paper_search/ingestion/Dockerfile
+    command:
+      - python
+      - -m
+      - ingestion.ingest
+      - --rune-url
+      - http://wick:8080
+      - --embedding-url
+      - http://embeddings:8000
+      - --corpus
+      - /corpus/arxiv-papers.json
+      - --batch-size
+      - "256"
+      - --resume
+    depends_on:
+      wick:
+        condition: service_healthy
+      embeddings:
+        condition: service_healthy
+    volumes:
+      - ${PAPER_DATA_DIR:-./.demo-data}/arxiv-papers.json:/corpus/arxiv-papers.json:ro
+    restart: "no"
+
+  frontend:
+    build:
+      context: frontend
+      dockerfile: Dockerfile
+    environment:
+      EMBEDDING_URL: http://embeddings:8000
+      PAPER_CATALOG_PATH: /catalog/arxiv-catalog.json
+      RUNE_COLLECTION: papers
+      RUNE_URL: http://wick:8080
+    expose:
+      - "3000"
+    volumes:
+      - ${PAPER_DATA_DIR:-./.demo-data}/arxiv-catalog.json:/catalog/arxiv-catalog.json:ro
+    depends_on:
+      ingest:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/api/status').then(r=>{if(!r.ok)process.exit(1)})",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+
+  caddy:
+    image: caddy:2-alpine
+    environment:
+      WICK_DOMAIN: ${WICK_DOMAIN:?set WICK_DOMAIN in .env.production}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      frontend:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  caddy-config:
+  caddy-data:
+  model-cache:
+  wick-data:

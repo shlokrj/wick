@@ -28,6 +28,7 @@ node_modules/
 .next/
 *.tsbuildinfo
 /examples/paper_search/.demo-data/
+/examples/paper_search/.env.production
 /benchmarks/system/results/
 
 # editors and operating systems

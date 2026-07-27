@@ -1,21 +1,21 @@
-# Rune paper search
+# wick paper search
 
 This example turns a natural-language research question into a normalized text
-embedding, searches it against Rune's cosine HNSW index, and displays ranked
+embedding, searches it against wick's cosine HNSW index, and displays ranked
 papers with metadata filters and latency. It includes an original 18-paper
 fixture for a fast first run and a reproducible path to 100,000 real public
 arXiv paper records.
 
-Rune is the database and retrieval engine in this stack. The Python service
+wick is the database and retrieval engine in this stack. The Python service
 only generates embeddings, while the Next.js server route translates a browser
-request into one embedding request and one Rune search request.
+request into one embedding request and one wick search request.
 
 ```text
 browser -> Next.js /api/search -> embedding service
-                              -> Rune /v1/collections/papers/search
+                              -> wick /v1/collections/papers/search
 
 papers.json -> ingestion command -> embedding service
-                                -> Rune Python SDK -> Rune
+                                -> Rune Python SDK -> wick
 
 catalog.json ---------------------------> Next.js /api/status
 ```
@@ -29,12 +29,12 @@ docker compose up --build
 ```
 
 The first start downloads the Sentence Transformer model into the
-`model-cache` volume, builds Rune, and loads the corpus. Open
+`model-cache` volume, builds wick, and loads the corpus. Open
 [http://127.0.0.1:3000](http://127.0.0.1:3000) when the frontend reports
 healthy.
 
-Compose also exposes Rune on port 8080 and the embedding service on port 8000.
-The `rune-data` volume preserves Rune's database. Ingestion uses `--reset`, so
+Compose also exposes wick on port 8080 and the embedding service on port 8000.
+The `rune-data` volume preserves wick's database. Ingestion uses `--reset`, so
 each Compose start replaces only the demo's `papers` collection.
 
 Stop the stack with:
@@ -43,8 +43,73 @@ Stop the stack with:
 docker compose down
 ```
 
-Add `--volumes` only when you also want to remove the local Rune data and model
+Add `--volumes` only when you also want to remove the local wick data and model
 cache.
+
+## Production deployment
+
+The recommended first deployment is one Ubuntu 24.04 VPS with at least 2 vCPUs,
+4 GiB of memory, and 80 GiB of SSD storage. A single machine fits this stack
+better than a frontend-only platform because wick needs a persistent local
+database volume and the embedding model must stay warm beside it. An 8 GiB
+machine makes the first 100,000-paper import faster and leaves more build
+headroom.
+
+[DigitalOcean's 4 GiB Basic Droplet](https://www.digitalocean.com/pricing/droplets)
+is the simplest default. Hetzner Cloud is also a good lower-cost VPS option.
+The production Compose file keeps wick and the embedding service private,
+persists both data and model downloads, resumes interrupted ingestion, and puts
+only Caddy on the public network. Caddy obtains and renews HTTPS certificates
+automatically once the domain points at the server.
+
+1. Create the VPS, point the domain's `A` record at its public IP, and allow
+   inbound TCP ports 22, 80, and 443.
+2. Install Docker Engine and the Compose plugin using the
+   [official Ubuntu guide](https://docs.docker.com/engine/install/ubuntu/).
+3. Clone the repository on the server:
+
+   ```console
+   git clone https://github.com/shlokrj/wick.git
+   cd wick
+   ```
+
+4. Generate or copy `arxiv-papers.json` and `arxiv-catalog.json` into
+   `examples/paper_search/.demo-data` using the 100,000-paper workflow below.
+5. Create the production environment file and replace the example domain:
+
+   ```console
+   cp examples/paper_search/.env.production.example \
+      examples/paper_search/.env.production
+   nano examples/paper_search/.env.production
+   ```
+
+6. Build and start the complete stack:
+
+   ```console
+   docker compose \
+     --env-file examples/paper_search/.env.production \
+     -f examples/paper_search/docker-compose.production.yml \
+     up --build --detach
+   ```
+
+7. Follow the initial import and confirm all services become healthy:
+
+   ```console
+   docker compose \
+     --env-file examples/paper_search/.env.production \
+     -f examples/paper_search/docker-compose.production.yml \
+     logs --follow ingest
+
+   docker compose \
+     --env-file examples/paper_search/.env.production \
+     -f examples/paper_search/docker-compose.production.yml \
+     ps
+   ```
+
+The first import can take a while on a CPU-only VPS. Later starts verify the
+existing corpus prefix and resume only when records are missing. Before sharing
+the site publicly, enable provider snapshots or backups for the Docker volume
+and add a simple external uptime check for `/api/status`.
 
 ## Native local setup
 
@@ -52,7 +117,7 @@ The native launcher expects CMake, a C++20 compiler, Node.js 20 or newer,
 Python 3.11–3.13, and curl. Python 3.12 is the recommended local runtime because
 PyTorch wheel availability can lag behind new Python releases.
 
-From the repository root, build Rune:
+From the repository root, build wick:
 
 ```console
 cmake --preset release
@@ -75,17 +140,17 @@ npm install
 cd ..
 ```
 
-Then start Rune, the embedding service, ingestion, and Next.js together:
+Then start wick, the embedding service, ingestion, and Next.js together:
 
 ```console
 ./run_demo.sh
 ```
 
 Open [http://127.0.0.1:3000](http://127.0.0.1:3000). The launcher owns its
-child processes and stops them when it exits. Rune and embedding-service logs
+child processes and stops them when it exits. wick and embedding-service logs
 are written beneath the ignored `.demo-data` directory.
 
-To use a different Rune binary or Python environment:
+To use a different wick binary or Python environment:
 
 ```console
 RUNE_BIN=/path/to/rune PYTHON_BIN=/path/to/python ./run_demo.sh
@@ -96,7 +161,7 @@ RUNE_BIN=/path/to/rune PYTHON_BIN=/path/to/python ./run_demo.sh
 arXiv publishes a weekly metadata snapshot through its official
 [Kaggle dataset](https://www.kaggle.com/datasets/Cornell-University/arxiv).
 The descriptive metadata is CC0 and includes titles, abstracts, authors,
-identifiers, and classifications. Rune stores only that metadata and links
+identifiers, and classifications. wick stores only that metadata and links
 results back to the arXiv abstract page.
 
 Install the Kaggle CLI in the demo environment and download the snapshot:
@@ -137,7 +202,7 @@ PAPER_RESUME=1 \
 ```
 
 Resume mode refuses collections with deleted records or a mismatched corpus
-prefix. Later runs can reuse a complete persistent Rune collection:
+prefix. Later runs can reuse a complete persistent wick collection:
 
 ```console
 PAPER_CORPUS_PATH=.demo-data/arxiv-papers.json \
@@ -165,7 +230,7 @@ The bundled fixture starts with:
 
 The leading matches should discuss fish pose, biomass, morphometrics, and
 orientation correction. Filter the same question to `Aquaculture vision`,
-2024, or `Rune demo proceedings` to see Rune metadata predicates applied
+2024, or `Rune demo proceedings` to see metadata predicates applied
 before the final ranking.
 
 The public corpus starts with:
@@ -174,10 +239,10 @@ The public corpus starts with:
 
 Its result titles open the original arXiv abstract pages. Counts and filters
 come from the loaded catalog, so the interface always reflects the records
-that Rune is actually serving.
+that wick is actually serving.
 
 Every result shows cosine similarity, title, abstract, authors, field, source,
-and year. The results header separates model latency, Rune's own reported
+and year. The results header separates model latency, wick's own reported
 search time, and end-to-end request time.
 
 Searches are reflected in the page URL, including active filters and the
@@ -197,7 +262,7 @@ falls back cleanly when its experimental canvas path is unavailable.
 
 | Component | Responsibility | Port |
 | --- | --- | --- |
-| Rune | Persistent vectors, metadata, HNSW indexing, filters, and ranking | 8080 |
+| wick | Persistent vectors, metadata, HNSW indexing, filters, and ranking | 8080 |
 | FastAPI | Query/document embeddings with `all-MiniLM-L6-v2` | 8000 |
 | Ingestion | Corpus validation and batched insertion through `rune-client` | One shot |
 | Next.js | Search orchestration and browser interface | 3000 |
