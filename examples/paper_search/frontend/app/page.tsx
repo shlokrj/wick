@@ -291,7 +291,6 @@ export default function Home() {
               <h2 id="search-title">Search papers</h2>
               <p>Use a question, problem, or short description.</p>
             </div>
-            <span>Semantic search</span>
           </div>
 
           <div className="query-row">
