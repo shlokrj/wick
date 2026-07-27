@@ -48,6 +48,39 @@ cache.
 
 ## Production deployment
 
+### Free options
+
+For a temporary public demo, keep the local stack running and open a free
+Cloudflare Quick Tunnel:
+
+```console
+brew install cloudflared
+cloudflared tunnel --url http://127.0.0.1:3000
+```
+
+Cloudflare prints a public `trycloudflare.com` URL without requiring an account
+or domain. The URL changes when the tunnel restarts, the computer must stay
+awake, and Cloudflare explicitly limits Quick Tunnels to development and
+testing. See the official
+[Quick Tunnel documentation](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/do-more-with-tunnels/trycloudflare/).
+
+For an always-on deployment with no monthly compute bill, Oracle Cloud's
+Always Free Ampere A1 allowance is large enough for this stack when capacity is
+available. At the time of writing, the allowance includes 2 Arm OCPUs, 12 GiB
+of memory, and 200 GB of combined boot and block storage in the account's home
+region. Create an Ubuntu Arm instance, select only resources marked Always
+Free, and follow the production steps below. Oracle generally requires a phone
+number and credit card during signup but says the card is not charged unless
+the account is upgraded. Check the current
+[Always Free resource limits](https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm)
+before creating the instance because free capacity is not guaranteed.
+
+The Oracle route is the best zero-dollar host for the complete 100,000-paper
+demo. The local Cloudflare route is easier when only a temporary shareable link
+is needed. A custom domain may still cost money.
+
+### Recommended paid option
+
 The recommended first deployment is one Ubuntu 24.04 VPS with at least 2 vCPUs,
 4 GiB of memory, and 80 GiB of SSD storage. A single machine fits this stack
 better than a frontend-only platform because wick needs a persistent local
