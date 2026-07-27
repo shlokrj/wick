@@ -1,10 +1,13 @@
-# Rune
+# Wick
 
-Rune is a lightweight, persistent vector database written in C++20. It stores
-fixed-dimension embeddings with metadata and supports exact or custom HNSW
-similarity search using cosine, squared-Euclidean, and dot-product distance.
-Rune implements its own search indexes and binary persistence rather than
+Wick is a lightweight vector database for fast similarity search, written in
+C++20. It stores fixed-dimension embeddings with metadata and supports exact or
+custom HNSW search using cosine, squared-Euclidean, and dot-product distance.
+Wick implements its own search indexes and binary persistence rather than
 wrapping another vector database.
+
+The existing package and wire-level names remain under Rune for compatibility
+while the public project name moves to Wick.
 
 ## Tech stack
 
@@ -28,7 +31,7 @@ wrapping another vector database.
 
 ## Python SDK
 
-Rune includes a typed synchronous Python client:
+Wick includes a typed synchronous Python client:
 
 ```console
 python -m pip install -e ./clients/python
@@ -53,10 +56,10 @@ management, batch insertion, metadata filters, exceptions, and testing.
 
 ## Paper-search demo
 
-The first full Rune application is a local semantic search experience with a
+The first full Wick application is a local semantic search experience with a
 fast original fixture and an optional 100,000-paper public arXiv corpus. It
 generates text embeddings, ingests them through the Python SDK, searches
-Rune's cosine HNSW index, and shows ranked results, metadata filters, and
+Wick's cosine HNSW index, and shows ranked results, metadata filters, and
 latency in a Next.js interface.
 
 See [the paper-search guide](examples/paper_search/README.md) for the one-command
@@ -64,7 +67,7 @@ Docker workflow and native setup.
 
 ## Benchmarks
 
-Rune includes a process-level benchmark harness that runs exact and HNSW
+Wick includes a process-level benchmark harness that runs exact and HNSW
 collections through the public HTTP API. It generates seeded vectors, computes
 independent exact neighbors, records recall and latency, samples memory and
 disk use, and verifies unclean recovery.

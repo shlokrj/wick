@@ -17,15 +17,15 @@ const poppins = Poppins({
   display: "swap",
 });
 
-const title = "rune";
+const title = "Wick";
 const description =
-  "Search 100,000 public research papers by meaning with the Rune vector database.";
+  "A lightweight vector database for fast similarity search.";
 
 export const metadata: Metadata = {
   title,
   description,
   icons: {
-    icon: "/icon.svg?v=4",
+    icon: "/icon.svg?v=5",
   },
   openGraph: {
     description,

@@ -195,8 +195,9 @@ export default function Home() {
 
       <header className="site-header">
         <div className="header-inner">
-          <a className="wordmark" href="#" aria-label="Rune home">
-            rune
+          <a className="wordmark" href="#" aria-label="Wick home">
+            <span className="candle-mark" aria-hidden="true" />
+            <span>wick</span>
           </a>
           <nav aria-label="Primary navigation">
             <a href="#search">Search</a>
@@ -230,8 +231,8 @@ export default function Home() {
           interactionRadius={0.12}
           interactionStrength={0.72}
           interactionDistortion={1.2}
-          tint={[0.58, 0.7, 0.71]}
-          tintStrength={0.08}
+          tint={[0.28, 0.34, 0.46]}
+          tintStrength={0.07}
         >
           <div className="weather-scene">
             <div className="window-frame" aria-hidden="true">
@@ -261,8 +262,8 @@ export default function Home() {
               </h1>
               <div className="hero-copy">
                 <p>
-                  Describe an idea in your own words. Rune searches the local
-                  corpus by meaning.
+                  Wick is a lightweight vector database for fast similarity
+                  search. Describe an idea and find the closest papers.
                 </p>
                 <a href="#search">Start searching</a>
               </div>
@@ -393,7 +394,7 @@ export default function Home() {
             {response ? (
               <dl className="timing">
                 <Metric label="Embed" value={`${response.timing.embeddingMs.toFixed(0)} ms`} />
-                <Metric label="Rune" value={`${response.timing.runeMs.toFixed(2)} ms`} />
+                <Metric label="Wick" value={`${response.timing.runeMs.toFixed(2)} ms`} />
                 <Metric label="Total" value={`${response.timing.totalMs.toFixed(0)} ms`} />
               </dl>
             ) : null}
@@ -477,7 +478,7 @@ export default function Home() {
           <h2 id="system-title">How it works</h2>
           <p>
             One embedding request. One local vector search. Metadata filters are
-            applied before Rune returns the nearest records.
+            applied before Wick returns the nearest records.
           </p>
         </div>
         <dl className="system-grid">
@@ -500,7 +501,7 @@ export default function Home() {
         <div>
           <h2 id="benchmark-title">Benchmarks</h2>
           <p>
-            Rune records retrieval quality and system cost together, using
+            Wick records retrieval quality and system cost together, using
             repeatable local workloads.
           </p>
         </div>
@@ -522,9 +523,10 @@ export default function Home() {
 
       <footer className="site-footer">
         <a className="wordmark footer-wordmark" href="#">
-          rune
+          <span className="candle-mark" aria-hidden="true" />
+          <span>wick</span>
         </a>
-        <p>Persistent vector search in C++20.</p>
+        <p>A lightweight vector database for fast similarity search.</p>
         <a className="footer-maker" href="https://shlok.fyi/" target="_blank" rel="noreferrer">
           made by shlok.fyi
         </a>
