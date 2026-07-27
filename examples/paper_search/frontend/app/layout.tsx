@@ -17,7 +17,7 @@ const poppins = Poppins({
   display: "swap",
 });
 
-const title = "Wick";
+const title = "wick";
 const description =
   "A lightweight vector database for fast similarity search.";
 
@@ -25,7 +25,7 @@ export const metadata: Metadata = {
   title,
   description,
   icons: {
-    icon: "/icon.svg?v=5",
+    icon: "/icon.svg?v=6",
   },
   openGraph: {
     description,

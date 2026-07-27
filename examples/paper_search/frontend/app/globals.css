@@ -131,38 +131,12 @@ main {
 }
 
 .candle-mark {
-  position: relative;
-  display: inline-block;
-  width: 10px;
-  height: 19px;
+  display: block;
+  width: 24px;
+  height: 24px;
   flex: 0 0 auto;
-}
-
-.candle-mark::before {
-  position: absolute;
-  bottom: 0;
-  left: 2px;
-  width: 7px;
-  height: 11px;
-  border-radius: 2px 2px 1px 1px;
-  background: var(--paper-light);
-  box-shadow: 0 0 13px rgb(255 154 82 / 22%);
-  content: "";
-}
-
-.candle-mark::after {
-  position: absolute;
-  top: 0;
-  left: 3px;
-  width: 6px;
-  height: 8px;
-  border-radius: 70% 35% 65% 45%;
-  background: var(--orange);
-  box-shadow:
-    0 0 6px rgb(255 154 82 / 88%),
-    0 0 15px rgb(255 154 82 / 44%);
-  content: "";
-  transform: rotate(28deg);
+  filter: drop-shadow(0 0 7px rgb(255 154 82 / 34%));
+  animation: candle-breathe 3.8s ease-in-out infinite;
 }
 
 .header-inner nav {
@@ -1268,6 +1242,21 @@ a:focus-visible {
 
   52% {
     opacity: 0.72;
+  }
+}
+
+@keyframes candle-breathe {
+  0%,
+  100% {
+    filter: drop-shadow(0 0 5px rgb(255 154 82 / 28%));
+  }
+
+  48% {
+    filter: drop-shadow(0 0 10px rgb(255 154 82 / 52%));
+  }
+
+  54% {
+    filter: drop-shadow(0 0 7px rgb(255 154 82 / 38%));
   }
 }
 
