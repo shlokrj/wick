@@ -6,14 +6,25 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
+from rune_bench.comparison import ComparisonError, compare_artifacts, render_comparison
 from rune_bench.manifest import default_compiler_label
 from rune_bench.runner import BenchmarkFailedError, run_profile
-from rune_bench.schema import BenchmarkProfile
+from rune_bench.schema import BenchmarkArtifact, BenchmarkProfile
 
 
 def main() -> None:
     parser = _parser()
     arguments = parser.parse_args()
+
+    if arguments.command == "compare":
+        try:
+            baseline = _read_artifact(arguments.baseline)
+            candidate = _read_artifact(arguments.candidate)
+            report = compare_artifacts(baseline, candidate)
+        except (OSError, ValidationError, ComparisonError) as error:
+            parser.error(str(error))
+        print(render_comparison(report))
+        return
 
     try:
         profile = BenchmarkProfile.model_validate_json(
@@ -68,7 +79,18 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--build-type", default="unknown")
     run.add_argument("--compiler", default=default_compiler_label())
 
+    compare = subparsers.add_parser("compare")
+    compare.add_argument("--baseline", type=Path, required=True)
+    compare.add_argument("--candidate", type=Path, required=True)
+
     return parser
+
+
+def _read_artifact(path: Path) -> BenchmarkArtifact:
+    try:
+        return BenchmarkArtifact.model_validate_json(path.read_text(encoding="utf-8"))
+    except OSError as error:
+        raise OSError(f"could not read benchmark artifact {path}: {error}") from error
 
 
 if __name__ == "__main__":

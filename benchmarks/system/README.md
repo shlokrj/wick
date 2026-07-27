@@ -121,6 +121,22 @@ Use this checklist before treating two artifacts as comparable:
 Do not compare a dirty artifact to a clean one or results with different
 manifest fields as if they came from a controlled experiment.
 
+The comparison command enforces that checklist for the fields the harness can
+verify:
+
+```console
+build/benchmark-venv/bin/rune-bench compare \
+  --baseline benchmarks/system/results/baseline.json \
+  --candidate benchmarks/system/results/candidate.json
+```
+
+It refuses failed or dirty runs, different profiles, machines, operating
+systems, compilers, Python versions, workload configurations, and dataset
+hashes. A valid comparison reports deltas for Recall@k, build time, insertion
+rate, QPS, client P50/P95/P99, peak RSS, disk bytes, and unclean recovery time.
+The baseline and candidate commits and every sign convention are printed with
+the table.
+
 ## Verification
 
 ```console
