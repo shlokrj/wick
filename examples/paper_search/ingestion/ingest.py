@@ -186,10 +186,7 @@ def find_resume_offset(client: RuneClient, papers: Sequence[Paper]) -> int:
     except CollectionNotFoundError:
         return 0
 
-    if (
-        existing.tombstone_records != 0
-        or existing.active_records != existing.allocated_records
-    ):
+    if existing.tombstone_records != 0 or existing.active_records != existing.allocated_records:
         raise ValueError("cannot resume a collection that contains deleted records")
 
     offset = existing.active_records
