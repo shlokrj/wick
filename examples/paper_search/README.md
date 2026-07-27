@@ -180,6 +180,19 @@ Every result shows cosine similarity, title, abstract, authors, field, source,
 and year. The results header separates model latency, Rune's own reported
 search time, and end-to-end request time.
 
+Searches are reflected in the page URL, including active filters and the
+selected result count, so the **Copy search link** action restores the same
+query on another visit. Up to five recent searches are kept in versioned local
+browser storage. They never leave the device.
+
+The interface uses the source-owned
+[Canvas UI Droplets](https://canvasui.dev/docs/components/droplets) effect only
+on the rain-window hero and a reduced-motion-safe loading treatment adapted
+from the [beUI Loader](https://beui.dev/components/motion/loader). The search
+workspace and results remain normal accessible HTML. The heavy rain component
+is loaded separately from the initial page code, stops when off-screen, and
+falls back cleanly when its experimental canvas path is unavailable.
+
 ## Components
 
 | Component | Responsibility | Port |
