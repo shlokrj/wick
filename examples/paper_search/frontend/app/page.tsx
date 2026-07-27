@@ -152,7 +152,7 @@ export default function Home() {
             target="_blank"
             rel="noreferrer"
           >
-            made by shlok.fyi <span aria-hidden="true">↗</span>
+            made by shlok.fyi
           </a>
         </div>
         <div className="color-rule" aria-hidden="true">
@@ -165,12 +165,12 @@ export default function Home() {
 
       <section className="intro" aria-labelledby="intro-title">
         <h1 id="intro-title">
-          Search research
+          Find papers
           <span>by meaning.</span>
         </h1>
         <div className="intro-copy">
           <p>
-            Ask a question. Rune finds related papers and filters them by year, field, and source.
+            Describe a problem. Rune searches the local corpus and returns related research.
           </p>
           <p className="intro-note">
             {catalog.records.toLocaleString()} {catalog.label}{" "}
@@ -209,7 +209,17 @@ export default function Home() {
             />
             <button type="submit" disabled={loading}>
               <span>{loading ? "Searching" : "Search"}</span>
-              <span aria-hidden="true">{loading ? "···" : "→"}</span>
+              <span className={loading ? "search-mark searching" : "search-mark"} aria-hidden="true">
+                {loading ? (
+                  <>
+                    <i />
+                    <i />
+                    <i />
+                  </>
+                ) : (
+                  "→"
+                )}
+              </span>
             </button>
           </div>
 
@@ -328,9 +338,10 @@ export default function Home() {
 
       <section className="system-section" id="system" aria-labelledby="system-title">
         <div className="section-intro">
-          <h2 id="system-title">The path from text to result is short.</h2>
+          <h2 id="system-title">How search runs.</h2>
           <p>
-            One embedding request, one filtered HNSW search, and records returned from Rune.
+            Text is embedded once. Rune searches the local HNSW index, applies filters, and
+            returns the nearest records.
           </p>
         </div>
         <dl className="system-grid">
@@ -351,10 +362,9 @@ export default function Home() {
 
       <section className="benchmark-section" id="benchmarks" aria-labelledby="benchmark-title">
         <div>
-          <h2 id="benchmark-title">Measured before optimized.</h2>
+          <h2 id="benchmark-title">What Rune measures.</h2>
           <p>
-            The next Rune phase builds a repeatable baseline for speed, recall, memory, storage,
-            and recovery.
+            Repeatable workloads track search quality, speed, memory, storage, and recovery.
           </p>
         </div>
         <dl>
@@ -379,7 +389,7 @@ export default function Home() {
         </a>
         <p>Persistent vector search in C++20.</p>
         <a className="footer-maker" href="https://shlok.fyi/" target="_blank" rel="noreferrer">
-          made by shlok.fyi <span aria-hidden="true">↗</span>
+          made by shlok.fyi
         </a>
       </footer>
     </main>
