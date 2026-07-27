@@ -1,19 +1,30 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { FormEvent, useEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 
+import { Loader } from "@/components/motion/loader";
 import {
   DEFAULT_CATALOG,
   type CorpusCatalog,
 } from "@/lib/catalog";
 import { DEMO_QUERY } from "@/lib/search";
+import {
+  addRecentSearch,
+  parseRecentSearches,
+  parseSearchParams,
+  RECENT_SEARCHES_KEY,
+  RESULT_COUNTS,
+  serializeSearchParams,
+  type RecentSearch,
+  type SearchFiltersState,
+} from "@/lib/search-state";
 
-type Filters = {
-  year: string;
-  field: string;
-  source: string;
-};
+const Droplets = dynamic(
+  () => import("@/components/canvasui/Droplets").then((module) => module.Droplets),
+  { ssr: false },
+);
 
 type PaperMetadata = {
   title: string;
@@ -58,27 +69,35 @@ type StatusResponse = {
   catalog: CorpusCatalog;
 };
 
-const EMPTY_FILTERS: Filters = { year: "", field: "", source: "" };
+const EMPTY_FILTERS: SearchFiltersState = { year: "", field: "", source: "" };
 
 export default function Home() {
   const [query, setQuery] = useState(DEMO_QUERY);
   const [catalog, setCatalog] = useState<CorpusCatalog>(DEFAULT_CATALOG);
-  const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS);
+  const [filters, setFilters] = useState<SearchFiltersState>(EMPTY_FILTERS);
+  const [topK, setTopK] = useState<(typeof RESULT_COUNTS)[number]>(RESULT_COUNTS[0]);
+  const [recentSearches, setRecentSearches] = useState<RecentSearch[]>([]);
   const [response, setResponse] = useState<SearchResponse | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [copyLabel, setCopyLabel] = useState("Copy search link");
   const initialSearch = useRef(false);
 
-  async function runSearch(searchQuery: string, searchFilters: Filters) {
+  async function runSearch(
+    searchQuery: string,
+    searchFilters: SearchFiltersState,
+    resultCount: number,
+  ) {
     setLoading(true);
     setError("");
+    setCopyLabel("Copy search link");
     try {
       const result = await fetch("/api/search", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           query: searchQuery,
-          topK: 8,
+          topK: resultCount,
           filters: {
             ...(searchFilters.year ? { year: Number(searchFilters.year) } : {}),
             ...(searchFilters.field ? { field: searchFilters.field } : {}),
@@ -91,6 +110,18 @@ export default function Home() {
         throw new Error("error" in body ? body.error : "Search failed.");
       }
       setResponse(body);
+
+      const pageState = {
+        query: searchQuery.trim(),
+        filters: searchFilters,
+        topK: resultCount,
+      };
+      window.history.replaceState(null, "", serializeSearchParams(pageState));
+      setRecentSearches((current) => {
+        const next = addRecentSearch(current, pageState);
+        window.localStorage.setItem(RECENT_SEARCHES_KEY, JSON.stringify(next));
+        return next;
+      });
     } catch (searchError) {
       setError(searchError instanceof Error ? searchError.message : "Search failed.");
     } finally {
@@ -105,25 +136,51 @@ export default function Home() {
     }
 
     async function initialize() {
-      let initialQuery = DEMO_QUERY;
+      let activeCatalog = DEFAULT_CATALOG;
       try {
         const statusResponse = await fetch("/api/status", { cache: "no-store" });
         if (statusResponse.ok) {
           const status = (await statusResponse.json()) as StatusResponse;
+          activeCatalog = status.catalog;
           setCatalog(status.catalog);
-          initialQuery = status.catalog.defaultQuery;
-          setQuery(initialQuery);
         }
       } catch {
         // Search below reports the actionable service error.
       }
-      await runSearch(initialQuery, EMPTY_FILTERS);
+
+      const initial = parseSearchParams(window.location.search, activeCatalog);
+      setQuery(initial.query);
+      setFilters(initial.filters);
+      setTopK(initial.topK as (typeof RESULT_COUNTS)[number]);
+      setRecentSearches(
+        parseRecentSearches(
+          window.localStorage.getItem(RECENT_SEARCHES_KEY),
+          activeCatalog,
+        ),
+      );
+      await runSearch(initial.query, initial.filters, initial.topK);
     }
   }, []);
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    void runSearch(query, filters);
+    void runSearch(query, filters, topK);
+  }
+
+  function selectRecentSearch(search: RecentSearch) {
+    setQuery(search.query);
+    setFilters(search.filters);
+    setTopK(search.topK as (typeof RESULT_COUNTS)[number]);
+    void runSearch(search.query, search.filters, search.topK);
+  }
+
+  async function copySearchLink() {
+    try {
+      await navigator.clipboard.writeText(window.location.href);
+      setCopyLabel("Copied");
+    } catch {
+      setCopyLabel("Copy failed");
+    }
   }
 
   const activeFilters = response
@@ -143,7 +200,7 @@ export default function Home() {
           </a>
           <nav aria-label="Primary navigation">
             <a href="#search">Search</a>
-            <a href="#system">System</a>
+            <a href="#system">How it works</a>
             <a href="#benchmarks">Benchmarks</a>
           </nav>
           <a
@@ -155,75 +212,111 @@ export default function Home() {
             made by shlok.fyi
           </a>
         </div>
-        <div className="color-rule" aria-hidden="true">
-          <span />
-          <span />
-          <span />
-          <span />
-        </div>
       </header>
 
-      <section className="intro" aria-labelledby="intro-title">
-        <h1 id="intro-title">
-          Find papers
-          <span>by meaning.</span>
-        </h1>
-        <div className="intro-copy">
-          <p>
-            Describe a problem. Rune searches the local corpus and returns related research.
-          </p>
-          <p className="intro-note">
-            {catalog.records.toLocaleString()} {catalog.label}{" "}
-            {catalog.records === 1 ? "record" : "records"} indexed locally.
-            {catalog.attributionLabel && catalog.attributionUrl ? (
-              <>
-                {" "}
-                <a href={catalog.attributionUrl} target="_blank" rel="noreferrer">
-                  {catalog.attributionLabel}
-                </a>
-                .
-              </>
-            ) : null}
-          </p>
-        </div>
+      <section className="hero-shell" aria-labelledby="intro-title">
+        <Droplets
+          className="rain-window"
+          intensity={0.62}
+          speed={0.7}
+          scale={0.55}
+          dropWidth={0.75}
+          dropLength={1.35}
+          refraction={0.12}
+          blur={0.7}
+          vignette={0.38}
+          fallSpeed={0.72}
+          staticDrops={0.3}
+          interactionRadius={0.12}
+          interactionStrength={0.72}
+          interactionDistortion={1.2}
+          tint={[0.58, 0.7, 0.71]}
+          tintStrength={0.08}
+        >
+          <div className="weather-scene">
+            <div className="window-frame" aria-hidden="true">
+              <span />
+              <span />
+            </div>
+            <div className="city" aria-hidden="true">
+              <i />
+              <i />
+              <i />
+              <i />
+              <i />
+              <i />
+              <i />
+            </div>
+            <div className="city-lights" aria-hidden="true">
+              <i />
+              <i />
+              <i />
+              <i />
+              <i />
+            </div>
+            <div className="hero-content">
+              <h1 id="intro-title">
+                Find the paper
+                <span>you mean.</span>
+              </h1>
+              <div className="hero-copy">
+                <p>
+                  Describe an idea in your own words. Rune searches the local
+                  corpus by meaning.
+                </p>
+                <a href="#search">Start searching</a>
+              </div>
+            </div>
+            <p className="corpus-line">
+              {catalog.records.toLocaleString()} {catalog.label} records ready
+              {catalog.attributionLabel && catalog.attributionUrl ? (
+                <>
+                  {" "}
+                  from{" "}
+                  <a href={catalog.attributionUrl} target="_blank" rel="noreferrer">
+                    arXiv
+                  </a>
+                </>
+              ) : null}
+            </p>
+          </div>
+        </Droplets>
       </section>
 
-      <section className="search-section" id="search" aria-labelledby="search-title">
-        <form onSubmit={submit}>
-          <div className="search-labels">
-            <label id="search-title" htmlFor="query">
-              Question
-            </label>
-            <span id="query-help">Returns the 8 nearest records</span>
+      <section className="search-deck" id="search" aria-labelledby="search-title">
+        <form className="search-workspace" onSubmit={submit}>
+          <div className="search-heading">
+            <div>
+              <h2 id="search-title">Search papers</h2>
+              <p>Use a question, problem, or short description.</p>
+            </div>
+            <span>Semantic search</span>
           </div>
+
           <div className="query-row">
+            <label htmlFor="query">What are you researching?</label>
             <textarea
               id="query"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              rows={2}
+              rows={3}
               minLength={2}
               maxLength={1_000}
-              aria-describedby="query-help"
               placeholder="Describe the research you want to find."
             />
             <button type="submit" disabled={loading}>
-              <span>{loading ? "Searching" : "Search"}</span>
-              <span className={loading ? "search-mark searching" : "search-mark"} aria-hidden="true">
-                {loading ? (
-                  <>
-                    <i />
-                    <i />
-                    <i />
-                  </>
-                ) : (
-                  "→"
-                )}
-              </span>
+              <span>{loading ? "Searching" : "Search papers"}</span>
+              {loading ? (
+                <Loader label="Searching papers" size={18} />
+              ) : (
+                <span className="button-arrow" aria-hidden="true">
+                  ↗
+                </span>
+              )}
             </button>
           </div>
 
-          <div className="filters">
+          <div className="filters" aria-label="Search filters">
             <FilterSelect
               id="year"
               label="Year"
@@ -245,15 +338,43 @@ export default function Home() {
               options={catalog.sources}
               onChange={(source) => setFilters((current) => ({ ...current, source }))}
             />
+            <FilterSelect
+              id="result-count"
+              label="Results"
+              value={String(topK)}
+              options={RESULT_COUNTS.map(String)}
+              includeAny={false}
+              onChange={(value) =>
+                setTopK(Number(value) as (typeof RESULT_COUNTS)[number])
+              }
+            />
             <button
               className="clear-button"
               type="button"
               onClick={() => setFilters(EMPTY_FILTERS)}
               disabled={!filters.year && !filters.field && !filters.source}
             >
-              Clear filters
+              Clear
             </button>
           </div>
+
+          {recentSearches.length > 1 ? (
+            <div className="recent-searches">
+              <span>Recent</span>
+              <div>
+                {recentSearches.slice(1, 4).map((search) => (
+                  <button
+                    type="button"
+                    key={`${search.savedAt}-${serializeSearchParams(search)}`}
+                    onClick={() => selectRecentSearch(search)}
+                    title={search.query}
+                  >
+                    {search.query}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : null}
         </form>
       </section>
 
@@ -263,48 +384,54 @@ export default function Home() {
             <h2 id="results-title">Results</h2>
             <p aria-live="polite">{resultSummary(response, loading)}</p>
           </div>
-          {response && (
-            <dl className="timing">
-              <Metric label="Embed" value={`${response.timing.embeddingMs.toFixed(0)} ms`} />
-              <Metric label="Rune" value={`${response.timing.runeMs.toFixed(2)} ms`} />
-              <Metric label="Total" value={`${response.timing.totalMs.toFixed(0)} ms`} />
-            </dl>
-          )}
+          <div className="results-tools">
+            {response ? (
+              <button type="button" onClick={() => void copySearchLink()}>
+                {copyLabel}
+              </button>
+            ) : null}
+            {response ? (
+              <dl className="timing">
+                <Metric label="Embed" value={`${response.timing.embeddingMs.toFixed(0)} ms`} />
+                <Metric label="Rune" value={`${response.timing.runeMs.toFixed(2)} ms`} />
+                <Metric label="Total" value={`${response.timing.totalMs.toFixed(0)} ms`} />
+              </dl>
+            ) : null}
+          </div>
         </div>
 
-        {activeFilters.length > 0 && (
+        {activeFilters.length > 0 ? (
           <div className="active-filters">
-            <strong>Filters</strong>
-            <span>{activeFilters.join(" / ")}</span>
+            <strong>Applied</strong>
+            <span>{activeFilters.join("  ·  ")}</span>
           </div>
-        )}
+        ) : null}
 
-        {error && (
+        {error ? (
           <div className="message error-message" role="alert">
             <strong>Search unavailable.</strong>
             <span>{error}</span>
           </div>
-        )}
+        ) : null}
 
-        {!error && response?.results.length === 0 && (
+        {!error && response?.results.length === 0 ? (
           <div className="message">
-            No papers match the question and filters. Remove a filter and try again.
+            No papers match this search. Remove a filter or use a broader description.
           </div>
-        )}
+        ) : null}
 
         <ol className={loading ? "result-list loading" : "result-list"}>
           {response?.results.map((result) => (
             <li
-              className={`tone-${((result.rank - 1) % 4) + 1}`}
               key={result.id}
-              style={{ "--result-delay": `${Math.min(result.rank, 8) * 45}ms` } as CSSProperties}
+              style={{ "--result-delay": `${Math.min(result.rank, 8) * 40}ms` } as CSSProperties}
             >
               <span className="rank">{String(result.rank).padStart(2, "0")}</span>
               <article>
                 <header className="paper-heading">
                   <div>
                     <p className="paper-meta">
-                      {result.metadata.field} / {result.metadata.year}
+                      {result.metadata.field} <span>·</span> {result.metadata.year}
                     </p>
                     <h3>
                       {result.metadata.url ? (
@@ -316,19 +443,28 @@ export default function Home() {
                       )}
                     </h3>
                   </div>
-                  <div className="score" aria-label={`${Math.round(result.similarity * 100)}% similar`}>
+                  <div
+                    className="score"
+                    aria-label={`${Math.round(result.similarity * 100)}% similar`}
+                  >
                     <strong>{Math.round(result.similarity * 100)}%</strong>
                     <span className="score-track" aria-hidden="true">
-                      <span style={{ width: `${Math.max(0, result.similarity) * 100}%` }} />
+                      <span
+                        style={{ width: `${Math.max(0, result.similarity) * 100}%` }}
+                      />
                     </span>
                     <small>similarity</small>
                   </div>
                 </header>
                 <p className="abstract">{result.metadata.abstract}</p>
                 <footer>
-                  <span>{result.metadata.authors.join(", ")}</span>
+                  <span className="authors">{result.metadata.authors.join(", ")}</span>
                   <span>{result.metadata.source}</span>
-                  <span>{result.id}</span>
+                  {result.metadata.url ? (
+                    <a href={result.metadata.url} target="_blank" rel="noreferrer">
+                      Open paper
+                    </a>
+                  ) : null}
                 </footer>
               </article>
             </li>
@@ -338,47 +474,48 @@ export default function Home() {
 
       <section className="system-section" id="system" aria-labelledby="system-title">
         <div className="section-intro">
-          <h2 id="system-title">How search runs.</h2>
+          <h2 id="system-title">How it works</h2>
           <p>
-            Text is embedded once. Rune searches the local HNSW index, applies filters, and
-            returns the nearest records.
+            One embedding request. One local vector search. Metadata filters are
+            applied before Rune returns the nearest records.
           </p>
         </div>
         <dl className="system-grid">
-          <SystemFact label="Engine" value="C++20" />
-          <SystemFact label="Index" value="cosine HNSW" />
+          <SystemFact label="Engine" value="C++20" detail="Persistent local storage" />
+          <SystemFact label="Index" value="HNSW" detail="Cosine distance" />
           <SystemFact
             label="Embedding"
-            value={response ? `${shortModel(response.model)} / ${response.dimensions}d` : "384 dimensions"}
+            value={response ? shortModel(response.model) : "all-MiniLM-L6-v2"}
+            detail={response ? `${response.dimensions} dimensions` : "384 dimensions"}
           />
           <SystemFact
             label="Corpus"
-            value={`${catalog.records.toLocaleString()} ${
-              catalog.kind === "public" ? "public papers" : "original papers"
-            }`}
+            value={catalog.records.toLocaleString()}
+            detail={catalog.kind === "public" ? "public papers" : "original papers"}
           />
         </dl>
       </section>
 
       <section className="benchmark-section" id="benchmarks" aria-labelledby="benchmark-title">
         <div>
-          <h2 id="benchmark-title">What Rune measures.</h2>
+          <h2 id="benchmark-title">Benchmarks</h2>
           <p>
-            Repeatable workloads track search quality, speed, memory, storage, and recovery.
+            Rune records retrieval quality and system cost together, using
+            repeatable local workloads.
           </p>
         </div>
         <dl>
           <div>
-            <dt>Correctness</dt>
-            <dd>Recall@k against independent exact results</dd>
+            <dt>Quality</dt>
+            <dd>Recall@k checked against independent exact results</dd>
           </div>
           <div>
             <dt>Speed</dt>
-            <dd>P50, P95, P99, QPS, and insert rate</dd>
+            <dd>P50, P95, P99, QPS, and insertion throughput</dd>
           </div>
           <div>
-            <dt>Cost</dt>
-            <dd>Memory, disk bytes, startup, and recovery</dd>
+            <dt>System</dt>
+            <dd>Memory, disk use, startup time, and recovery time</dd>
           </div>
         </dl>
       </section>
@@ -401,19 +538,21 @@ function FilterSelect({
   label,
   value,
   options,
+  includeAny = true,
   onChange,
 }: {
   id: string;
   label: string;
   value: string;
-  options: string[];
+  options: readonly string[];
+  includeAny?: boolean;
   onChange: (value: string) => void;
 }) {
   return (
     <label className="filter-select" htmlFor={id}>
       <span>{label}</span>
       <select id={id} value={value} onChange={(event) => onChange(event.target.value)}>
-        <option value="">Any</option>
+        {includeAny ? <option value="">Any</option> : null}
         {options.map((option) => (
           <option value={option} key={option}>
             {option}
@@ -433,11 +572,20 @@ function Metric({ label, value }: { label: string; value: string }) {
   );
 }
 
-function SystemFact({ label, value }: { label: string; value: string }) {
+function SystemFact({
+  label,
+  value,
+  detail,
+}: {
+  label: string;
+  value: string;
+  detail: string;
+}) {
   return (
     <div>
       <dt>{label}</dt>
       <dd>{value}</dd>
+      <small>{detail}</small>
     </div>
   );
 }
@@ -457,5 +605,5 @@ function resultSummary(response: SearchResponse | null, loading: boolean) {
     return "Run a search to see matching papers.";
   }
   const paperLabel = response.results.length === 1 ? "paper" : "papers";
-  return `${response.results.length} ${paperLabel} ranked for “${response.query}”`;
+  return `${response.results.length} ${paperLabel} for “${response.query}”`;
 }
