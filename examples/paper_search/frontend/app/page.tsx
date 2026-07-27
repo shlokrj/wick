@@ -1,7 +1,6 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import Image from "next/image";
 import { FormEvent, useEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 
@@ -197,14 +196,6 @@ export default function Home() {
       <header className="site-header">
         <div className="header-inner">
           <a className="wordmark" href="#" aria-label="wick home">
-            <Image
-              className="candle-mark"
-              src="/icon.svg"
-              alt=""
-              width={24}
-              height={24}
-              aria-hidden="true"
-            />
             <span>wick</span>
           </a>
           <nav aria-label="Primary navigation">
@@ -541,14 +532,6 @@ export default function Home() {
 
       <footer className="site-footer">
         <a className="wordmark footer-wordmark" href="#">
-          <Image
-            className="candle-mark"
-            src="/icon.svg"
-            alt=""
-            width={24}
-            height={24}
-            aria-hidden="true"
-          />
           <span>wick</span>
         </a>
         <p>A lightweight vector database for fast similarity search.</p>

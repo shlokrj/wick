@@ -130,15 +130,6 @@ main {
   text-decoration: none;
 }
 
-.candle-mark {
-  display: block;
-  width: 24px;
-  height: 24px;
-  flex: 0 0 auto;
-  filter: drop-shadow(0 0 7px rgb(255 154 82 / 34%));
-  animation: candle-breathe 3.8s ease-in-out infinite;
-}
-
 .header-inner nav {
   display: flex;
   align-items: stretch;
@@ -1304,21 +1295,6 @@ a:focus-visible {
 
   52% {
     opacity: 0.72;
-  }
-}
-
-@keyframes candle-breathe {
-  0%,
-  100% {
-    filter: drop-shadow(0 0 5px rgb(255 154 82 / 28%));
-  }
-
-  48% {
-    filter: drop-shadow(0 0 10px rgb(255 154 82 / 52%));
-  }
-
-  54% {
-    filter: drop-shadow(0 0 7px rgb(255 154 82 / 38%));
   }
 }
 
