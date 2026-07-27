@@ -992,9 +992,70 @@ main {
   transition: width 480ms var(--ease);
 }
 
-.abstract {
+.paper-abstract {
   max-width: 940px;
   margin: 21px 0 25px;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+
+.paper-abstract summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 48px;
+  color: var(--rain);
+  font-family: var(--display);
+  font-size: 11px;
+  font-weight: 600;
+  list-style: none;
+  cursor: pointer;
+  transition: color 160ms ease;
+}
+
+.paper-abstract summary::-webkit-details-marker {
+  display: none;
+}
+
+.paper-abstract summary:hover,
+.paper-abstract summary:focus-visible,
+.paper-abstract[open] summary {
+  color: var(--orange);
+}
+
+.abstract-close-label {
+  display: none;
+}
+
+.paper-abstract[open] .abstract-open-label {
+  display: none;
+}
+
+.paper-abstract[open] .abstract-close-label {
+  display: inline;
+}
+
+.abstract-toggle {
+  font-size: 20px;
+  font-weight: 400;
+  line-height: 1;
+  transition: transform 180ms var(--ease);
+}
+
+.paper-abstract[open] .abstract-toggle {
+  transform: rotate(45deg);
+}
+
+.abstract-body {
+  overflow: hidden;
+}
+
+.paper-abstract[open] .abstract-body {
+  animation: abstract-in 220ms var(--ease) both;
+}
+
+.abstract {
+  margin: 1px 0 18px;
   color: #aab4c5;
   font-size: 17px;
   line-height: 1.65;
@@ -1201,6 +1262,7 @@ main {
 button:focus-visible,
 textarea:focus-visible,
 select:focus-visible,
+summary:focus-visible,
 a:focus-visible {
   outline: 2px solid var(--orange);
   outline-offset: 3px;
@@ -1257,6 +1319,18 @@ a:focus-visible {
 
   54% {
     filter: drop-shadow(0 0 7px rgb(255 154 82 / 38%));
+  }
+}
+
+@keyframes abstract-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
   }
 }
 

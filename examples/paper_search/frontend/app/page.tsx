@@ -464,7 +464,18 @@ export default function Home() {
                     <small>similarity</small>
                   </div>
                 </header>
-                <p className="abstract">{result.metadata.abstract}</p>
+                <details className="paper-abstract">
+                  <summary>
+                    <span className="abstract-open-label">Read abstract</span>
+                    <span className="abstract-close-label">Hide abstract</span>
+                    <span className="abstract-toggle" aria-hidden="true">
+                      +
+                    </span>
+                  </summary>
+                  <div className="abstract-body">
+                    <p className="abstract">{result.metadata.abstract}</p>
+                  </div>
+                </details>
                 <footer>
                   <span className="authors">{result.metadata.authors.join(", ")}</span>
                   <span>{result.metadata.source}</span>
