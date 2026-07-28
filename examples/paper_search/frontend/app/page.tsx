@@ -256,8 +256,8 @@ export default function Home() {
               </h1>
               <div className="hero-copy">
                 <p>
-                  wick is a lightweight vector database for fast similarity
-                  search. Describe an idea and find the closest papers.
+                  wick is a lightweight vector database. Describe an idea to find
+                  similar papers.
                 </p>
                 <a href="#search">Start searching</a>
               </div>
@@ -290,10 +290,7 @@ export default function Home() {
             {hostedDemo ? (
               <div className="hosted-demo-notice" role="status">
                 <strong>Demo only. Live search is not running here.</strong>
-                <p>
-                  This page shows a saved result from the working local build. It cannot
-                  search new questions.
-                </p>
+                <p>Saved results only. New questions cannot be searched here.</p>
               </div>
             ) : null}
           </div>
@@ -421,7 +418,7 @@ export default function Home() {
         {hostedDemo ? (
           <div className="demo-results-note" role="status">
             <strong>Demo content only.</strong>
-            <span>These are saved results from a local search, not a live Vercel query.</span>
+            <span>Saved local results. New queries are unavailable here.</span>
           </div>
         ) : null}
 
