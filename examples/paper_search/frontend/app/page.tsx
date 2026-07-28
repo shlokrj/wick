@@ -9,6 +9,11 @@ import {
   DEFAULT_CATALOG,
   type CorpusCatalog,
 } from "@/lib/catalog";
+import {
+  HOSTED_DEMO_CATALOG,
+  HOSTED_DEMO_RESPONSE,
+  type SearchResponse,
+} from "@/lib/hosted-demo";
 import { DEMO_QUERY } from "@/lib/search";
 import {
   addRecentSearch,
@@ -25,41 +30,6 @@ const Droplets = dynamic(
   () => import("@/components/canvasui/Droplets").then((module) => module.Droplets),
   { ssr: false },
 );
-
-type PaperMetadata = {
-  title: string;
-  abstract: string;
-  authors: string[];
-  year: number;
-  field: string;
-  source: string;
-  url?: string;
-};
-
-type SearchResult = {
-  rank: number;
-  id: string;
-  distance: number;
-  similarity: number;
-  metadata: PaperMetadata;
-};
-
-type SearchResponse = {
-  query: string;
-  filters: {
-    year?: number;
-    field?: string;
-    source?: string;
-  };
-  results: SearchResult[];
-  model: string;
-  dimensions: number;
-  timing: {
-    embeddingMs: number;
-    runeMs: number;
-    totalMs: number;
-  };
-};
 
 type StatusResponse = {
   ready: boolean;
@@ -80,14 +50,32 @@ export default function Home() {
   const [response, setResponse] = useState<SearchResponse | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [hostedDemo, setHostedDemo] = useState(false);
   const [copyLabel, setCopyLabel] = useState("Copy search link");
   const initialSearch = useRef(false);
+
+  function showHostedDemo() {
+    setHostedDemo(true);
+    setCatalog(HOSTED_DEMO_CATALOG);
+    setQuery(HOSTED_DEMO_RESPONSE.query);
+    setFilters(EMPTY_FILTERS);
+    setTopK(3);
+    setRecentSearches([]);
+    setResponse(HOSTED_DEMO_RESPONSE);
+    setError("");
+    setLoading(false);
+  }
 
   async function runSearch(
     searchQuery: string,
     searchFilters: SearchFiltersState,
     resultCount: number,
   ) {
+    if (hostedDemo) {
+      showHostedDemo();
+      return;
+    }
+
     setLoading(true);
     setError("");
     setCopyLabel("Copy search link");
@@ -122,8 +110,8 @@ export default function Home() {
         window.localStorage.setItem(RECENT_SEARCHES_KEY, JSON.stringify(next));
         return next;
       });
-    } catch (searchError) {
-      setError(searchError instanceof Error ? searchError.message : "Search failed.");
+    } catch {
+      showHostedDemo();
     } finally {
       setLoading(false);
     }
@@ -137,15 +125,22 @@ export default function Home() {
 
     async function initialize() {
       let activeCatalog = DEFAULT_CATALOG;
+      let serviceReady = false;
       try {
         const statusResponse = await fetch("/api/status", { cache: "no-store" });
         if (statusResponse.ok) {
           const status = (await statusResponse.json()) as StatusResponse;
           activeCatalog = status.catalog;
           setCatalog(status.catalog);
+          serviceReady = status.ready;
         }
       } catch {
-        // Search below reports the actionable service error.
+        // The hosted preview renders a saved local search instead.
+      }
+
+      if (!serviceReady) {
+        showHostedDemo();
+        return;
       }
 
       const initial = parseSearchParams(window.location.search, activeCatalog);
@@ -290,6 +285,16 @@ export default function Home() {
               <h2 id="search-title">Search papers</h2>
               <p>Use a question, problem, or short description.</p>
             </div>
+            {hostedDemo ? (
+              <div className="hosted-demo-notice" role="status">
+                <strong>This hosted site is a demo.</strong>
+                <p>
+                  Live search needs the local vector index and embedding service. These
+                  are saved results from a working search across 100,000 public arXiv
+                  papers.
+                </p>
+              </div>
+            ) : null}
           </div>
 
           <div className="query-row">
@@ -302,9 +307,12 @@ export default function Home() {
               minLength={2}
               maxLength={1_000}
               placeholder="Describe the research you want to find."
+              readOnly={hostedDemo}
             />
             <button type="submit" disabled={loading}>
-              <span>{loading ? "Searching" : "Search papers"}</span>
+              <span>
+                {loading ? "Searching" : hostedDemo ? "View saved run" : "Search papers"}
+              </span>
               {loading ? (
                 <Loader label="Searching papers" size={18} />
               ) : (
@@ -321,6 +329,7 @@ export default function Home() {
               label="Year"
               value={filters.year}
               options={catalog.years.map(String)}
+              disabled={hostedDemo}
               onChange={(year) => setFilters((current) => ({ ...current, year }))}
             />
             <FilterSelect
@@ -328,6 +337,7 @@ export default function Home() {
               label="Field"
               value={filters.field}
               options={catalog.fields}
+              disabled={hostedDemo}
               onChange={(field) => setFilters((current) => ({ ...current, field }))}
             />
             <FilterSelect
@@ -335,6 +345,7 @@ export default function Home() {
               label="Source"
               value={filters.source}
               options={catalog.sources}
+              disabled={hostedDemo}
               onChange={(source) => setFilters((current) => ({ ...current, source }))}
             />
             <FilterSelect
@@ -343,6 +354,7 @@ export default function Home() {
               value={String(topK)}
               options={RESULT_COUNTS.map(String)}
               includeAny={false}
+              disabled={hostedDemo}
               onChange={(value) =>
                 setTopK(Number(value) as (typeof RESULT_COUNTS)[number])
               }
@@ -351,7 +363,7 @@ export default function Home() {
               className="clear-button"
               type="button"
               onClick={() => setFilters(EMPTY_FILTERS)}
-              disabled={!filters.year && !filters.field && !filters.source}
+              disabled={hostedDemo || (!filters.year && !filters.field && !filters.source)}
             >
               Clear
             </button>
@@ -381,10 +393,10 @@ export default function Home() {
         <div className="results-header">
           <div>
             <h2 id="results-title">Results</h2>
-            <p aria-live="polite">{resultSummary(response, loading)}</p>
+            <p aria-live="polite">{resultSummary(response, loading, hostedDemo)}</p>
           </div>
           <div className="results-tools">
-            {response ? (
+            {response && !hostedDemo ? (
               <button type="button" onClick={() => void copySearchLink()}>
                 {copyLabel}
               </button>
@@ -549,6 +561,7 @@ function FilterSelect({
   value,
   options,
   includeAny = true,
+  disabled = false,
   onChange,
 }: {
   id: string;
@@ -556,12 +569,18 @@ function FilterSelect({
   value: string;
   options: readonly string[];
   includeAny?: boolean;
+  disabled?: boolean;
   onChange: (value: string) => void;
 }) {
   return (
     <label className="filter-select" htmlFor={id}>
       <span>{label}</span>
-      <select id={id} value={value} onChange={(event) => onChange(event.target.value)}>
+      <select
+        id={id}
+        value={value}
+        disabled={disabled}
+        onChange={(event) => onChange(event.target.value)}
+      >
         {includeAny ? <option value="">Any</option> : null}
         {options.map((option) => (
           <option value={option} key={option}>
@@ -604,7 +623,11 @@ function shortModel(model: string) {
   return model.split("/").at(-1) ?? model;
 }
 
-function resultSummary(response: SearchResponse | null, loading: boolean) {
+function resultSummary(
+  response: SearchResponse | null,
+  loading: boolean,
+  hostedDemo: boolean,
+) {
   if (loading && !response) {
     return "Running the first search.";
   }
@@ -615,5 +638,8 @@ function resultSummary(response: SearchResponse | null, loading: boolean) {
     return "Run a search to see matching papers.";
   }
   const paperLabel = response.results.length === 1 ? "paper" : "papers";
+  if (hostedDemo) {
+    return `Saved local example: ${response.results.length} ${paperLabel} for “${response.query}”`;
+  }
   return `${response.results.length} ${paperLabel} for “${response.query}”`;
 }

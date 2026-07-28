@@ -1,6 +1,6 @@
 import type { CorpusCatalog } from "./catalog";
 
-export const RESULT_COUNTS = [8, 12, 20] as const;
+export const RESULT_COUNTS = [8, 3, 12, 20] as const;
 export const RECENT_SEARCHES_KEY = "rune.recent-searches.v1";
 
 export type SearchFiltersState = {
