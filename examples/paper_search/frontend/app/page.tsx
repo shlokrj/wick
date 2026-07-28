@@ -322,11 +322,11 @@ export default function Home() {
               </span>
               {loading ? (
                 <Loader label="Searching papers" size={18} />
-              ) : (
+              ) : !hostedDemo ? (
                 <span className="button-arrow" aria-hidden="true">
                   ↗
                 </span>
-              )}
+              ) : null}
             </button>
           </div>
 
