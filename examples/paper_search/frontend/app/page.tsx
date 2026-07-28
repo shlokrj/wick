@@ -263,7 +263,9 @@ export default function Home() {
               </div>
             </div>
             <p className="corpus-line">
-              {catalog.records.toLocaleString()} {catalog.label} records ready
+              {hostedDemo ? "Demo only. Saved local search across " : ""}
+              {catalog.records.toLocaleString()} {catalog.label} records
+              {hostedDemo ? " shown below" : " ready"}
               {catalog.attributionLabel && catalog.attributionUrl ? (
                 <>
                   {" "}
@@ -287,18 +289,19 @@ export default function Home() {
             </div>
             {hostedDemo ? (
               <div className="hosted-demo-notice" role="status">
-                <strong>This hosted site is a demo.</strong>
+                <strong>Demo only. Live search is not running here.</strong>
                 <p>
-                  Live search needs the local vector index and embedding service. These
-                  are saved results from a working search across 100,000 public arXiv
-                  papers.
+                  This page shows a saved result from the working local build. It cannot
+                  search new questions.
                 </p>
               </div>
             ) : null}
           </div>
 
           <div className="query-row">
-            <label htmlFor="query">What are you researching?</label>
+            <label htmlFor="query">
+              {hostedDemo ? "Saved research question" : "What are you researching?"}
+            </label>
             <textarea
               id="query"
               value={query}
@@ -309,9 +312,13 @@ export default function Home() {
               placeholder="Describe the research you want to find."
               readOnly={hostedDemo}
             />
-            <button type="submit" disabled={loading}>
+            <button
+              type="submit"
+              className={hostedDemo ? "saved-run" : undefined}
+              disabled={loading || hostedDemo}
+            >
               <span>
-                {loading ? "Searching" : hostedDemo ? "View saved run" : "Search papers"}
+                {loading ? "Searching" : hostedDemo ? "Saved local run" : "Search papers"}
               </span>
               {loading ? (
                 <Loader label="Searching papers" size={18} />
@@ -410,6 +417,13 @@ export default function Home() {
             ) : null}
           </div>
         </div>
+
+        {hostedDemo ? (
+          <div className="demo-results-note" role="status">
+            <strong>Demo content only.</strong>
+            <span>These are saved results from a local search, not a live Vercel query.</span>
+          </div>
+        ) : null}
 
         {activeFilters.length > 0 ? (
           <div className="active-filters">
@@ -639,7 +653,7 @@ function resultSummary(
   }
   const paperLabel = response.results.length === 1 ? "paper" : "papers";
   if (hostedDemo) {
-    return `Saved local example: ${response.results.length} ${paperLabel} for “${response.query}”`;
+    return `Demo only. ${response.results.length} saved ${paperLabel} from a local run`;
   }
   return `${response.results.length} ${paperLabel} for “${response.query}”`;
 }
