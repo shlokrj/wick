@@ -29,6 +29,9 @@ node_modules/
 *.tsbuildinfo
 /examples/paper_search/.demo-data/
 /examples/paper_search/.env.production
+/examples/paper_search/.env.production.*
+/examples/paper_search/Caddyfile
+/examples/paper_search/docker-compose.production.yml
 /benchmarks/system/results/
 
 # editors and operating systems
