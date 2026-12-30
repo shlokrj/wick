@@ -34,17 +34,18 @@ float bend(float x) {
 }
 
 // Pink runs into blue and blue into green, never pink into green, which turns
-// to mud. Slow, wide waves keep it one blend. Alpha is its strength.
+// to mud. Waves bend waves, so it folds and drifts. Alpha is its strength.
 vec4 current(vec2 at) {
-  // Measured from the middle of the screen, where the bar sits: pink left, green right.
-  vec2 p = (at - vec2(float(textureSize(uScene, 0).x) * 0.5, 0.0)) / (150.0 * uRatio);
-  p += 0.32 * vec2(sin(p.y * 1.3 + uTime * 0.3), cos(p.x * 1.1 - uTime * 0.24));
-  p += 0.14 * vec2(sin(p.y * 2.1 - uTime * 0.2), cos(p.x * 1.9 + uTime * 0.27));
-  float along = 0.5 + 0.5 * sin(p.x * 1.3 + 0.45 * sin(p.y * 1.2 + uTime * 0.22));
+  // Measured from the middle of the screen, where the bar sits.
+  vec2 p = (at - vec2(float(textureSize(uScene, 0).x) * 0.5, 0.0)) / (110.0 * uRatio);
+  for (float i = 1.0; i < 4.0; i += 1.0) {
+    p += vec2(sin(p.y * 1.2 * i + uTime * 0.55 + i * 1.7), cos(p.x * i - uTime * 0.45 + i * 2.3)) * 0.42 / i;
+  }
+  float along = 0.5 + 0.5 * sin(p.x * 1.05 + p.y * 0.7 - uTime * 0.38);
   vec3 hue = along < 0.5
     ? mix(uHues[0], uHues[1], smoothstep(0.0, 1.0, along * 2.0))
     : mix(uHues[1], uHues[2], smoothstep(0.0, 1.0, along * 2.0 - 1.0));
-  return vec4(hue, 0.72 + 0.28 * sin(p.y * 1.7 - p.x * 0.9));
+  return vec4(hue, 0.82 + 0.18 * sin(p.y * 1.9 - p.x * 0.8));
 }
 
 vec4 behind(vec2 at) {

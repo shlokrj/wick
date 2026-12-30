@@ -43,7 +43,7 @@
   --track: rgb(0 0 0 / 0.16);
   --problem: #a32210;
   --flow: rgb(0 0 0 / 0.055);
-  --rim: rgb(0 0 0 / 0.4);
+  --rim: rgb(0 0 0 / 0.14);
   color-scheme: light;
 }
 
@@ -217,14 +217,13 @@ main {
 .glass::after {
   position: absolute;
   inset: 0;
-  padding: 1.5px;
+  border: 1.5px solid var(--rim);
   border-radius: inherit;
-  background: radial-gradient(
+  mask-image: radial-gradient(
     150px circle at var(--light-x, -200px) var(--light-y, -200px),
-    var(--rim),
+    #000,
     transparent
   );
-  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
   content: "";
   pointer-events: none;
 }
@@ -326,12 +325,12 @@ main {
 
 .theme-switch {
   position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  place-items: center;
   width: 68px;
   height: 34px;
-  padding: 0 9px;
+  padding: 0;
   border-radius: 17px;
   background: color-mix(in srgb, var(--ink) 9%, transparent);
 }
@@ -350,11 +349,11 @@ main {
 
 .theme-thumb {
   position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 36px;
-  height: 30px;
-  transform: translateX(calc(28px * var(--at, 0))) scale(calc(1 + var(--stretch, 0)), calc(1 - var(--stretch, 0) * 0.6));
+  top: 3px;
+  left: 3px;
+  width: 28px;
+  height: 28px;
+  transform: translateX(calc(34px * var(--at, 0))) scale(calc(1 + var(--stretch, 0)), calc(1 - var(--stretch, 0) * 0.6));
 }
 
 /* The search box. In the results it stays at hand, and papers bend as they pass under it. */
