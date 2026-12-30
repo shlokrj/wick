@@ -132,6 +132,7 @@ export function Glass({
       className={`glass ${liquid ? "lens " : ""}${className}`}
       style={{ ...style, borderRadius: radius, ...(lens ? { "--bend": `url(#${id})` } : {}) } as CSSProperties}
     >
+      {liquid ? <canvas className="glass-paint" aria-hidden="true" /> : null}
       {lens ? (
         <svg className="glass-lens" aria-hidden="true">
           <filter

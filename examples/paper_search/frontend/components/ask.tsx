@@ -42,7 +42,7 @@ export function Ask({ query, onAsk }: { query: string; onAsk: (query: string) =>
 
   return (
     <form role="search" onSubmit={submit}>
-      <Glass className="ask" liquid radius={32} bezel={26} bend={84} blur={4}>
+      <Glass className="ask" radius={32} bezel={26} bend={84} blur={4}>
         <input
           ref={input}
           type="search"

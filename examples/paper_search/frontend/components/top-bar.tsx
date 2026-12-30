@@ -47,7 +47,7 @@ export function TopBar() {
       <Glass className="bar-glass" liquid radius={28} bezel={20} bend={58} blur={5}>
         <GoLink className="name" href="/" translate="no">wick</GoLink>
         <nav aria-label="Main">
-          <Flow watch={path} />
+          <Flow liquid watch={path} />
           {PAGES.map(({ href, name }) => (
             <GoLink key={href} href={href} data-flow aria-current={path === href ? "page" : undefined}>
               {name}

@@ -16,8 +16,8 @@ const FRAGMENT = `#version 300 es
 precision highp float;
 uniform sampler2D uScene;
 uniform vec4 uBox;
-uniform float uRadius, uRatio, uTime, uShow, uWobble, uDark, uBody, uRim;
-uniform vec3 uHues[5];
+uniform float uRadius, uRatio, uTime, uShow, uWobble, uDark, uBody;
+uniform vec3 uHues[3];
 out vec4 color;
 
 float edge(vec2 p, float r) {
@@ -33,19 +33,18 @@ float bend(float x) {
   return sin(slope - asin(sin(slope) / 1.5));
 }
 
-// Colors folding into each other, like ink in water. Alpha is their strength.
+// Pink runs into blue and blue into green, never pink into green, which turns
+// to mud. Slow, wide waves keep it one blend. Alpha is its strength.
 vec4 current(vec2 at) {
-  vec2 p = at / (104.0 * uRatio);
-  for (float i = 1.0; i < 5.0; i += 1.0) {
-    p += vec2(sin(p.y * 1.25 * i + uTime * 0.42 + i * 1.7), cos(p.x * 1.05 * i - uTime * 0.34 + i * 2.3)) * 0.4 / i;
-  }
-  vec3 warm = mix(uHues[0], uHues[1], 0.5 + 0.5 * sin(p.x * 1.6));
-  vec3 cool = mix(uHues[2], uHues[3], 0.5 + 0.5 * sin(p.y * 1.4 + 1.0));
-  float fold = 0.5 + 0.5 * sin(p.x * 1.3 + p.y * 1.9);
-  vec3 hue = mix(warm, cool, smoothstep(0.2, 0.8, fold));
-  hue = mix(hue, uHues[4], smoothstep(0.72, 1.0, sin(p.x * 0.9 - p.y * 1.2)) * 0.6);
-  float depth = 0.5 + 0.5 * sin(p.y * 2.3 - p.x * 1.1);
-  return vec4(hue, 0.25 + 0.75 * depth * depth);
+  // Measured from the middle of the screen, where the bar sits: pink left, green right.
+  vec2 p = (at - vec2(float(textureSize(uScene, 0).x) * 0.5, 0.0)) / (150.0 * uRatio);
+  p += 0.32 * vec2(sin(p.y * 1.3 + uTime * 0.3), cos(p.x * 1.1 - uTime * 0.24));
+  p += 0.14 * vec2(sin(p.y * 2.1 - uTime * 0.2), cos(p.x * 1.9 + uTime * 0.27));
+  float along = 0.5 + 0.5 * sin(p.x * 1.3 + 0.45 * sin(p.y * 1.2 + uTime * 0.22));
+  vec3 hue = along < 0.5
+    ? mix(uHues[0], uHues[1], smoothstep(0.0, 1.0, along * 2.0))
+    : mix(uHues[1], uHues[2], smoothstep(0.0, 1.0, along * 2.0 - 1.0));
+  return vec4(hue, 0.72 + 0.28 * sin(p.y * 1.7 - p.x * 0.9));
 }
 
 vec4 behind(vec2 at) {
@@ -83,7 +82,7 @@ void main() {
   ink = vec4(r.r, g.g, b.b, g.a);
 
   float rim = pow(1.0 - x, 1.6);
-  float amount = ink.a * mix(uBody, uRim * (uDark > 0.5 ? 0.78 : 0.62), rim);
+  float amount = ink.a * mix(uBody, uDark > 0.5 ? 0.78 : 0.62, rim);
   vec4 pane = vec4(ink.rgb * amount, amount) + seen * (1.0 - amount * 0.5);
 
   // Light from the upper left: a gleam along the curve and a hairline on the edge.
@@ -100,7 +99,7 @@ void main() {
   color = mix(back, pane, uShow * (1.0 - smoothstep(-0.5, 0.5, d)));
 }`;
 
-const HUES = ["cs.CL", "cs.AI", "cs.CV", "cs.LG", "cs.SE"];
+const HUES = ["cs.CL", "cs.CV", "cs.SY"];
 
 type Layer = { frame: WebGLFramebuffer; texture: WebGLTexture };
 type Pane = { show: number; radius: number; pressed: number };
@@ -110,6 +109,7 @@ export class Liquid {
   private pane: Program;
   private panes = new WeakMap<Element, Pane>();
   private elements = document.getElementsByClassName("lens");
+  private paints = document.getElementsByClassName("glass-paint") as HTMLCollectionOf<HTMLCanvasElement>;
   private empty: WebGLVertexArrayObject;
   private soft: WebGLFramebuffer;
   private softColor: WebGLRenderbuffer;
@@ -219,15 +219,47 @@ export class Liquid {
       gl.uniform1f(pane.at("uRadius"), Math.min(state.radius * ratio, halfX, halfY));
       gl.uniform1f(pane.at("uShow"), state.show);
       gl.uniform1f(pane.at("uWobble"), age < 2 ? Math.exp(-age * 4) * Math.sin(age * 20) * 0.7 : 0);
-      // A drop over a whole row has more to read through it, so it is quieter.
-      const row = on !== undefined && box.height > 60;
-      gl.uniform1f(pane.at("uBody"), on === undefined ? 0.1 : row ? 0.12 : 0.34);
-      gl.uniform1f(pane.at("uRim"), row ? 0.6 : 1);
+      gl.uniform1f(pane.at("uBody"), on === undefined ? 0.1 : 0.3);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       this.copy(null, this.under.frame, area);
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     }
+    for (const paint of this.paints) {
+      this.moveInto(paint, ratio);
+    }
     gl.disable(gl.SCISSOR_TEST);
+  }
+
+  /**
+   * Moves finished glass from this canvas into the element it belongs to. There
+   * it sits above the blurred page text, which would otherwise smear it.
+   */
+  private moveInto(paint: HTMLCanvasElement, ratio: number) {
+    const { gl } = this;
+    const box = paint.getBoundingClientRect();
+    const width = Math.round(box.width * ratio);
+    const height = Math.round(box.height * ratio);
+    const left = Math.round(box.left * ratio);
+    const top = Math.round(box.top * ratio);
+    if (width < 1 || height < 1 || top + height <= 0) {
+      return;
+    }
+    if (paint.width !== width || paint.height !== height) {
+      paint.width = width;
+      paint.height = height;
+    }
+    const context = paint.getContext("2d")!;
+    context.clearRect(0, 0, width, height);
+    context.drawImage(gl.canvas, left, top, width, height, 0, 0, width, height);
+    const area = [
+      Math.max(0, left - 2),
+      Math.max(0, gl.canvas.height - top - height - 2),
+      Math.min(gl.canvas.width, left + width + 2),
+      Math.min(gl.canvas.height, gl.canvas.height - top + 2),
+    ] as const;
+    gl.scissor(area[0], area[1], area[2] - area[0], area[3] - area[1]);
+    this.copy(this.flat.frame, null, area);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   }
 
   destroy() {
