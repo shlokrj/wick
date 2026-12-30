@@ -189,22 +189,18 @@ Its result titles open the original arXiv abstract pages. Counts and filters
 come from the loaded catalog, so the interface always reflects the records
 that wick is actually serving.
 
-Every result shows cosine similarity, title, abstract, authors, field, source,
-and year. The results header separates model latency, wick's own reported
-search time, and end-to-end request time.
+The interface has three pages:
 
-Searches are reflected in the page URL, including active filters and the
-selected result count, so the **Copy search link** action restores the same
-query on another visit. Up to five recent searches are kept in versioned local
-browser storage. They never leave the device.
+| Page | What it is for |
+| --- | --- |
+| `/` | Search, with results in place. Open a result for its abstract and arXiv link. |
+| `/how` | The index layers, the path a real search took, and a depth slider. |
+| `/code` | The same search in Python and curl. |
 
-The interface uses the source-owned
-[Canvas UI Droplets](https://canvasui.dev/docs/components/droplets) effect only
-on the rain-window hero and a reduced-motion-safe loading treatment adapted
-from the [beUI Loader](https://beui.dev/components/motion/loader). The search
-workspace and results remain normal accessible HTML. The heavy rain component
-is loaded separately from the initial page code, stops when off-screen, and
-falls back cleanly when its experimental canvas path is unavailable.
+The search and its filters live in the page address, so a copied link restores
+them and Back and Forward work. The time beside the results is wick's own
+reported search time. When wick or the embedding service is not running, the
+page shows one saved search and says so.
 
 ## Components
 
