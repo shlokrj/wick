@@ -1,38 +1,58 @@
 "use client";
 
-import type { FormEvent, Ref } from "react";
+import { useEffect, useRef, type FormEvent } from "react";
 
 import { Glass } from "./glass";
 
-type AskProps = {
-  ref: Ref<HTMLInputElement>;
-  value: string;
-  onChange: (value: string) => void;
-  onAsk: () => void;
-};
+/** The search box. It shows `query` until someone types over it. */
+export function Ask({ query, onAsk }: { query: string; onAsk: (query: string) => void }) {
+  const input = useRef<HTMLInputElement>(null);
 
-/** The search box. The hero and the results share one, with the same text. */
-export function Ask({ ref, value, onChange, onAsk }: AskProps) {
-  return (
-    <form
-      role="search"
-      onSubmit={(event: FormEvent) => {
+  useEffect(() => {
+    if (input.current) {
+      input.current.value = query;
+    }
+  }, [query]);
+
+  useEffect(() => {
+    function focusSearch(event: KeyboardEvent) {
+      const typing = event.target instanceof HTMLElement && event.target.matches("input, select");
+      if (event.key === "/" && !typing && !event.metaKey && !event.ctrlKey) {
         event.preventDefault();
-        onAsk();
-      }}
-    >
+        input.current?.focus();
+        input.current?.select();
+      }
+    }
+    window.addEventListener("keydown", focusSearch);
+    return () => window.removeEventListener("keydown", focusSearch);
+  }, []);
+
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    const next = input.current?.value.trim() ?? "";
+    if (next.length < 2) {
+      input.current?.focus();
+      return;
+    }
+    if (window.matchMedia("(pointer: coarse)").matches) {
+      input.current?.blur(); // Closes a phone's keyboard, which covers the results.
+    }
+    onAsk(next);
+  }
+
+  return (
+    <form role="search" onSubmit={submit}>
       <Glass className="ask" radius={32} bezel={22} bend={60} blur={3}>
         <input
-          ref={ref}
+          ref={input}
           type="search"
           name="q"
           autoComplete="off"
           enterKeyHint="search"
           aria-label="Search papers"
           placeholder="Describe an idea or a problem…"
-          value={value}
+          defaultValue={query}
           maxLength={1000}
-          onChange={(event) => onChange(event.target.value)}
         />
         <button type="submit">Search</button>
       </Glass>

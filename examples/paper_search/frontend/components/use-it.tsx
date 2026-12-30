@@ -7,7 +7,7 @@ import { Glass } from "./glass";
 
 const TABS = ["Python", "curl"] as const;
 
-/** The search on screen, as code that runs against the local services. */
+/** One search, as code that runs against the local services. */
 export function UseIt({ query, topK, depth }: { query: string; topK: number; depth: number }) {
   const [at, setAt] = useState(0);
   const tabs = useRef<(HTMLButtonElement | null)[]>([]);
@@ -24,7 +24,6 @@ export function UseIt({ query, topK, depth }: { query: string; topK: number; dep
 
   return (
     <div className="use">
-      <h3>Run this search yourself</h3>
       <div className="use-tools">
         <div className="tabs" role="tablist" aria-label="Language" data-at={at} onKeyDown={move}>
           {TABS.map((name, index) => (

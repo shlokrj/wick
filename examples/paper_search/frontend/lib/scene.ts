@@ -165,7 +165,6 @@ export class PaperScene {
   private started = performance.now();
   private last = this.started;
   private revealStart = 0;
-  private scrub: number | null = null;
   private frame = 0;
   private observer: ResizeObserver;
 
@@ -251,12 +250,6 @@ export class PaperScene {
     this.dark = dark;
   }
 
-  /** Follow the scroll with a value from 0 to 1, or null to play by itself. */
-  setScrub(value: number | null) {
-    this.dirty ||= value !== this.scrub;
-    this.scrub = value;
-  }
-
   setPath(segments: PathSegment[], results: number[]) {
     const gl = this.gl;
     const data = new Float32Array(segments.length * 10);
@@ -293,7 +286,6 @@ export class PaperScene {
     this.dirty = true;
   }
 
-  /** Where the right edge of a layer sits on the page, in CSS pixels. */
   /** How far down the screen a layer sits, in pixels. */
   layerTop(layer: number): number {
     const gap = 2.1 / Math.max(this.layers - 1, 1);
@@ -387,8 +379,7 @@ export class PaperScene {
     if (this.lineCount > 0 && this.now.path > 0.01) {
       gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
       const ink = this.dark ? 1 : 0;
-      const reveal =
-        this.scrub ?? (this.still ? 1.1 : Math.min((time - this.revealStart) / 1500, 1.1));
+      const reveal = this.still ? 1.1 : Math.min((time - this.revealStart) / 1500, 1.1);
       gl.useProgram(this.lines.program);
       this.place(this.lines);
       gl.uniform2f(this.lines.at("uScreen"), width, height);

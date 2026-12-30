@@ -12,7 +12,6 @@ type SliderProps = {
   max: number;
   onChange: (value: number) => void;
   ends?: [string, string];
-  disabled?: boolean;
 };
 
 /** A native range input under a glass thumb, so keys and screen readers work. */
@@ -23,10 +22,9 @@ export function Slider({
   max,
   onChange,
   ends,
-  disabled = false,
 }: SliderProps) {
   return (
-    <label className="slider" data-disabled={disabled || undefined}>
+    <label className="slider">
       <span className="slider-head">
         <span>{label}</span>
         <output>{valueText}</output>
@@ -38,7 +36,6 @@ export function Slider({
           max={max}
           step={1}
           value={value}
-          disabled={disabled}
           aria-label={label}
           aria-valuetext={valueText}
           onChange={(event) => onChange(Number(event.target.value))}

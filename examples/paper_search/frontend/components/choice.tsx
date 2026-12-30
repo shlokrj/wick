@@ -3,16 +3,15 @@ type ChoiceProps = {
   value: string;
   options: readonly string[];
   name?: (option: string) => string;
-  disabled: boolean;
   onChange: (value: string) => void;
 };
 
-export function Choice({ label, value, options, name, disabled, onChange }: ChoiceProps) {
+export function Choice({ label, value, options, name, onChange }: ChoiceProps) {
   return (
     <label className="choice">
       <span>{label}</span>
       <span className="choice-box">
-        <select value={value} disabled={disabled} onChange={(event) => onChange(event.target.value)}>
+        <select value={options.includes(value) ? value : ""} onChange={(event) => onChange(event.target.value)}>
           <option value="">Any</option>
           {options.map((option) => (
             <option key={option} value={option}>

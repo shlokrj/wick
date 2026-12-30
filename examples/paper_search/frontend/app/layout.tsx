@@ -1,6 +1,8 @@
 import type { Metadata, Viewport } from "next";
 import { Funnel_Display, Funnel_Sans, Geist_Mono } from "next/font/google";
 
+import { TopBar } from "@/components/top-bar";
+
 import "./globals.css";
 
 const display = Funnel_Display({ subsets: ["latin"], variable: "--font-display", display: "swap" });
@@ -35,7 +37,12 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
     >
       <body>
         <script dangerouslySetInnerHTML={{ __html: pickTheme }} />
+        <TopBar />
         {children}
+        <footer>
+          Papers from <a href="https://arxiv.org/">arXiv</a>. Made by{" "}
+          <a href="https://shlok.fyi/">shlok.fyi</a>
+        </footer>
       </body>
     </html>
   );
