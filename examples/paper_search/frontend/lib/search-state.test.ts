@@ -6,13 +6,14 @@ import {
   parseRecentSearches,
   parseSearchParams,
   serializeSearchParams,
+  type RecentSearch,
 } from "./search-state";
 
 describe("search URL state", () => {
   it("restores a valid search and drops unknown filters", () => {
     expect(
       parseSearchParams(
-        "?q=vector+recovery&year=2024&field=Unknown&source=Rune+demo+proceedings&count=12",
+        "?q=vector+recovery&year=2024&field=Unknown&source=wick+demo+proceedings&count=12",
         DEFAULT_CATALOG,
       ),
     ).toEqual({
@@ -20,7 +21,7 @@ describe("search URL state", () => {
       filters: {
         year: "2024",
         field: "",
-        source: "Rune demo proceedings",
+        source: "wick demo proceedings",
       },
       topK: 12,
     });
@@ -39,7 +40,7 @@ describe("search URL state", () => {
 
 describe("recent searches", () => {
   it("keeps the newest unique searches and caps the history", () => {
-    let searches = [];
+    let searches: RecentSearch[] = [];
     for (let index = 0; index < 7; index += 1) {
       searches = addRecentSearch(
         searches,

@@ -1,14 +1,14 @@
 import { NextResponse } from "next/server";
 
 import {
-  buildRuneFilter,
+  buildWickFilter,
   SearchInputError,
   validateSearchRequest,
 } from "@/lib/search";
 
 const EMBEDDING_URL = process.env.EMBEDDING_URL ?? "http://127.0.0.1:8000";
-const RUNE_URL = process.env.RUNE_URL ?? "http://127.0.0.1:8080";
-const COLLECTION = process.env.RUNE_COLLECTION ?? "papers";
+const WICK_URL = process.env.WICK_URL ?? "http://127.0.0.1:8080";
+const COLLECTION = process.env.WICK_COLLECTION ?? "papers";
 
 type EmbeddingResponse = {
   embedding: number[];
@@ -16,7 +16,7 @@ type EmbeddingResponse = {
   dimensions: number;
 };
 
-type RuneMetadata = {
+type WickMetadata = {
   title: string;
   abstract: string;
   authors: string[];
@@ -26,15 +26,20 @@ type RuneMetadata = {
   url?: string;
 };
 
-type RuneResult = {
+type WickResult = {
   id: string;
   internal_id: number;
   distance: number;
-  metadata: RuneMetadata;
+  metadata: WickMetadata;
 };
 
-type RuneResponse = {
-  results: RuneResult[];
+type WickResponse = {
+  results: WickResult[];
+  trace?: {
+    compared: number;
+    truncated: boolean;
+    steps: { level: number; internal_id: number; from: number }[];
+  } | null;
   search_time_ms: number;
 };
 
@@ -52,9 +57,9 @@ export async function POST(request: Request) {
     });
     const embeddingMs = performance.now() - embeddingStarted;
 
-    const filter = buildRuneFilter(search.filters);
-    const rune = await fetchJson<RuneResponse>(
-      `${RUNE_URL}/v1/collections/${encodeURIComponent(COLLECTION)}/search`,
+    const filter = buildWickFilter(search.filters);
+    const wick = await fetchJson<WickResponse>(
+      `${WICK_URL}/v1/collections/${encodeURIComponent(COLLECTION)}/search`,
       {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -63,6 +68,8 @@ export async function POST(request: Request) {
           top_k: search.topK,
           include_metadata: true,
           include_vector: false,
+          include_trace: true,
+          ef_search: search.depth,
           ...(filter === undefined ? {} : { filter }),
         }),
         cache: "no-store",
@@ -72,18 +79,26 @@ export async function POST(request: Request) {
     return NextResponse.json({
       query: search.query,
       filters: search.filters,
-      results: rune.results.map((result, index) => ({
+      results: wick.results.map((result, index) => ({
         rank: index + 1,
         id: result.id,
+        internalId: result.internal_id,
         distance: result.distance,
         similarity: Math.max(-1, Math.min(1, 1 - result.distance)),
         metadata: result.metadata,
       })),
       model: embedding.model,
       dimensions: embedding.dimensions,
+      trace: wick.trace
+        ? {
+            compared: wick.trace.compared,
+            truncated: wick.trace.truncated,
+            steps: wick.trace.steps.map((step) => [step.level, step.internal_id, step.from]),
+          }
+        : null,
       timing: {
         embeddingMs,
-        runeMs: rune.search_time_ms,
+        wickMs: wick.search_time_ms,
         totalMs: performance.now() - totalStarted,
       },
     });

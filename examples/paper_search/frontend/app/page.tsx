@@ -1,20 +1,27 @@
 "use client";
 
-import dynamic from "next/dynamic";
-import { FormEvent, useEffect, useRef, useState } from "react";
-import type { CSSProperties } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
-import { Loader } from "@/components/motion/loader";
-import {
-  DEFAULT_CATALOG,
-  type CorpusCatalog,
-} from "@/lib/catalog";
+import { Ask } from "@/components/ask";
+import { Choice } from "@/components/choice";
+import { CopyButton } from "@/components/copy-button";
+import { Dither } from "@/components/dither";
+import { Glass } from "@/components/glass";
+import { Paper } from "@/components/paper";
+import { Slider } from "@/components/slider";
+import { ThemeSwitch, useTheme } from "@/components/theme-switch";
+import { UseIt } from "@/components/use-it";
+import { DEFAULT_CATALOG, type CorpusCatalog } from "@/lib/catalog";
+import { fieldName } from "@/lib/fields";
 import {
   HOSTED_DEMO_CATALOG,
   HOSTED_DEMO_RESPONSE,
   type SearchResponse,
 } from "@/lib/hosted-demo";
-import { DEMO_QUERY } from "@/lib/search";
+import { parsePaperMap, type PaperMap } from "@/lib/paper-map";
+import { PaperScene, type SceneView } from "@/lib/scene";
+import { DEPTH } from "@/lib/search";
+import { buildPath } from "@/lib/search-path";
 import {
   addRecentSearch,
   parseRecentSearches,
@@ -23,634 +30,565 @@ import {
   RESULT_COUNTS,
   serializeSearchParams,
   type RecentSearch,
-  type SearchFiltersState,
+  type SearchPageState,
 } from "@/lib/search-state";
 
-const Droplets = dynamic(
-  () => import("@/components/canvasui/Droplets").then((module) => module.Droplets),
-  { ssr: false },
-);
-
-type StatusResponse = {
-  ready: boolean;
-  records: number;
-  model: string | null;
-  dimensions: number | null;
-  catalog: CorpusCatalog;
+const EXAMPLES = [
+  "Robots that grasp new objects",
+  "Why language models make things up",
+  "Finding tumors with few labels",
+];
+const STEPS = [
+  {
+    title: "Start sparse",
+    text: "The top layers hold a handful of papers, so the first jumps are long.",
+    until: 1 / 3,
+  },
+  {
+    title: "Drop closer",
+    text: "Each layer moves to the nearest neighbor, then drops to the one below.",
+    until: 5 / 6,
+  },
+  {
+    title: "Look around",
+    text: "The last layer holds every paper. wick only checks the ones nearby.",
+    until: 1.1,
+  },
+];
+const SECTIONS = [
+  { id: "results", name: "Results" },
+  { id: "layers", name: "How it searches" },
+  { id: "use", name: "Use it" },
+];
+const COUNTS = [...RESULT_COUNTS].sort((left, right) => left - right);
+const DEPTH_STEPS = 60;
+const TITLE = "wick";
+const EMPTY = { year: "", field: "", source: "" };
+const HERO: SceneView = {
+  shiftX: 0.42, shiftY: 0, zoom: 1.2, pitch: 0.35, split: 0, light: 1, path: 0,
 };
+const HERO_SMALL: SceneView = { ...HERO, shiftX: 0, shiftY: 0.5, zoom: 1.05 };
 
-const EMPTY_FILTERS: SearchFiltersState = { year: "", field: "", source: "" };
+type Search = SearchPageState & { depth: number };
 
 export default function Home() {
-  const [query, setQuery] = useState(DEMO_QUERY);
-  const [catalog, setCatalog] = useState<CorpusCatalog>(DEFAULT_CATALOG);
-  const [filters, setFilters] = useState<SearchFiltersState>(EMPTY_FILTERS);
-  const [topK, setTopK] = useState<(typeof RESULT_COUNTS)[number]>(RESULT_COUNTS[0]);
-  const [recentSearches, setRecentSearches] = useState<RecentSearch[]>([]);
+  const theme = useTheme();
+  const [text, setText] = useState("");
+  const [foundText, setFoundText] = useState("");
+  const [search, setSearch] = useState<Search>({
+    query: DEFAULT_CATALOG.defaultQuery,
+    filters: EMPTY,
+    topK: RESULT_COUNTS[0],
+    depth: DEPTH.initial,
+  });
+  const [catalog, setCatalog] = useState<CorpusCatalog>(HOSTED_DEMO_CATALOG);
   const [response, setResponse] = useState<SearchResponse | null>(null);
-  const [error, setError] = useState("");
+  const [recent, setRecent] = useState<RecentSearch[]>([]);
+  const [saved, setSaved] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [hostedDemo, setHostedDemo] = useState(false);
-  const [copyLabel, setCopyLabel] = useState("Copy search link");
-  const initialSearch = useRef(false);
+  const [error, setError] = useState("");
+  const [map, setMap] = useState<PaperMap | null>(null);
 
-  function showHostedDemo() {
-    setHostedDemo(true);
-    setCatalog(HOSTED_DEMO_CATALOG);
-    setQuery(HOSTED_DEMO_RESPONSE.query);
-    setFilters(EMPTY_FILTERS);
-    setTopK(3);
-    setRecentSearches([]);
-    setResponse(HOSTED_DEMO_RESPONSE);
-    setError("");
-    setLoading(false);
-  }
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const scene = useRef<PaperScene | null>(null);
+  const layerTags = useRef<HTMLDivElement>(null);
+  const [step, setStep] = useState(0);
+  const [section, setSection] = useState("");
 
-  async function runSearch(
-    searchQuery: string,
-    searchFilters: SearchFiltersState,
-    resultCount: number,
-  ) {
-    if (hostedDemo) {
-      showHostedDemo();
-      return;
-    }
+  const heroInput = useRef<HTMLInputElement>(null);
+  const resultsInput = useRef<HTMLInputElement>(null);
+  const results = useRef<HTMLElement>(null);
+  const layers = useRef<HTMLElement>(null);
+  const finish = useRef<HTMLElement>(null);
+  const turn = useRef(0);
+  const wait = useRef(0);
+  const address = useRef("");
 
+  const run = useCallback(async (next: Search, history: "push" | "replace" | "none" = "replace") => {
+    const mine = ++turn.current;
     setLoading(true);
     setError("");
-    setCopyLabel("Copy search link");
     try {
-      const result = await fetch("/api/search", {
+      const { year, field, source } = next.filters;
+      const reply = await fetch("/api/search", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
-          query: searchQuery,
-          topK: resultCount,
+          query: next.query,
+          topK: next.topK,
+          depth: next.depth,
           filters: {
-            ...(searchFilters.year ? { year: Number(searchFilters.year) } : {}),
-            ...(searchFilters.field ? { field: searchFilters.field } : {}),
-            ...(searchFilters.source ? { source: searchFilters.source } : {}),
+            ...(year ? { year: Number(year) } : {}),
+            ...(field ? { field } : {}),
+            ...(source ? { source } : {}),
           },
         }),
       });
-      const body = (await result.json()) as SearchResponse | { error: string };
-      if (!result.ok || "error" in body) {
-        throw new Error("error" in body ? body.error : "Search failed.");
-      }
-      setResponse(body);
-
-      const pageState = {
-        query: searchQuery.trim(),
-        filters: searchFilters,
-        topK: resultCount,
-      };
-      window.history.replaceState(null, "", serializeSearchParams(pageState));
-      setRecentSearches((current) => {
-        const next = addRecentSearch(current, pageState);
-        window.localStorage.setItem(RECENT_SEARCHES_KEY, JSON.stringify(next));
-        return next;
-      });
-    } catch {
-      showHostedDemo();
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  useEffect(() => {
-    if (!initialSearch.current) {
-      initialSearch.current = true;
-      void initialize();
-    }
-
-    async function initialize() {
-      let activeCatalog = DEFAULT_CATALOG;
-      let serviceReady = false;
-      try {
-        const statusResponse = await fetch("/api/status", { cache: "no-store" });
-        if (statusResponse.ok) {
-          const status = (await statusResponse.json()) as StatusResponse;
-          activeCatalog = status.catalog;
-          setCatalog(status.catalog);
-          serviceReady = status.ready;
-        }
-      } catch {
-        // The hosted preview renders a saved local search instead.
-      }
-
-      if (!serviceReady) {
-        showHostedDemo();
+      const body = (await reply.json()) as SearchResponse | { error: string };
+      if (mine !== turn.current) {
         return;
       }
-
-      const initial = parseSearchParams(window.location.search, activeCatalog);
-      setQuery(initial.query);
-      setFilters(initial.filters);
-      setTopK(initial.topK as (typeof RESULT_COUNTS)[number]);
-      setRecentSearches(
-        parseRecentSearches(
-          window.localStorage.getItem(RECENT_SEARCHES_KEY),
-          activeCatalog,
-        ),
-      );
-      await runSearch(initial.query, initial.filters, initial.topK);
+      if (!reply.ok || "error" in body) {
+        throw new Error("error" in body ? body.error : "The search did not finish.");
+      }
+      setResponse(body);
+      setSaved(false);
+      if (history !== "none") {
+        const link = serializeSearchParams(next);
+        if (history === "push" && link !== window.location.search) {
+          window.history.pushState(null, "", link);
+        } else {
+          window.history.replaceState(null, "", link);
+        }
+        setRecent((current) => {
+          const list = addRecentSearch(current, {
+            query: next.query,
+            filters: next.filters,
+            topK: next.topK,
+          });
+          try {
+            window.localStorage.setItem(RECENT_SEARCHES_KEY, JSON.stringify(list));
+          } catch {
+            // Recent searches are a convenience. Searching works without them.
+          }
+          return list;
+        });
+      }
+      address.current = window.location.search;
+      const asked = new URLSearchParams(window.location.search).has("q");
+      document.title = asked ? `${next.query} | wick` : TITLE;
+    } catch (reason) {
+      if (mine === turn.current) {
+        setError(reason instanceof Error ? reason.message : "The search did not finish.");
+      }
+    } finally {
+      if (mine === turn.current) {
+        setLoading(false);
+      }
     }
   }, []);
 
-  function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    void runSearch(query, filters, topK);
-  }
-
-  function selectRecentSearch(search: RecentSearch) {
-    setQuery(search.query);
-    setFilters(search.filters);
-    setTopK(search.topK as (typeof RESULT_COUNTS)[number]);
-    void runSearch(search.query, search.filters, search.topK);
-  }
-
-  async function copySearchLink() {
-    try {
-      await navigator.clipboard.writeText(window.location.href);
-      setCopyLabel("Copied");
-    } catch {
-      setCopyLabel("Copy failed");
+  // Load the map and the first search.
+  useEffect(() => {
+    let live = true;
+    async function start() {
+      const [active, papers] = await Promise.all([loadCatalog(), loadMap()]);
+      if (!live) {
+        return;
+      }
+      if (papers && papers.count === (active ?? HOSTED_DEMO_CATALOG).records) {
+        setMap(papers);
+      }
+      if (!active) {
+        setSaved(true);
+        setResponse(HOSTED_DEMO_RESPONSE);
+        setFoundText(HOSTED_DEMO_RESPONSE.query);
+        return;
+      }
+      setCatalog(active);
+      const asked = new URLSearchParams(window.location.search).has("q");
+      const first = {
+        ...parseSearchParams(window.location.search, active),
+        depth: DEPTH.initial as number,
+      };
+      setSearch(first);
+      setText(asked ? first.query : "");
+      setFoundText(first.query);
+      try {
+        setRecent(parseRecentSearches(window.localStorage.getItem(RECENT_SEARCHES_KEY), active));
+      } catch {
+        // Storage may be blocked.
+      }
+      await run(first, asked ? "replace" : "none");
     }
+    void start();
+    return () => {
+      live = false;
+    };
+  }, [run]);
+
+  // Draw the papers, and move the camera with the scroll.
+  useEffect(() => {
+    if (!map || !canvas.current) {
+      return;
+    }
+    const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    let drawing: PaperScene;
+    try {
+      drawing = new PaperScene(canvas.current, map, still, (current) => {
+        const small = window.innerWidth < 900;
+        const height = window.innerHeight;
+        const top = (element: HTMLElement | null) =>
+          element ? element.getBoundingClientRect().top : Infinity;
+        const base = small ? HERO_SMALL : HERO;
+
+        const toResults = ramp(1 - top(results.current) / height, 0.1, 0.9);
+        const inside = layers.current
+          ? -top(layers.current) / Math.max(layers.current.offsetHeight - height, 1)
+          : 0;
+        const toLayers = ramp(1 - top(layers.current) / height, 0.35, 1);
+        const toEnd = ramp(1 - top(finish.current) / height, 0, 0.7);
+        const split = toLayers * (1 - toEnd);
+
+        current.aim({
+          shiftX: small ? toLayers * -0.2 : base.shiftX + toResults * 0.06 - toLayers * 0.12,
+          shiftY: small ? base.shiftY * (1 - toLayers) + toLayers * 0.08 : 0,
+          zoom: base.zoom - toLayers * (small ? 0.1 : 0.28),
+          pitch: 0.35 + toLayers * 0.1,
+          split,
+          light: (1 - toResults * (small ? 0.75 : 0.45) + toLayers * (small ? 0.6 : 0.3)) * (1 - toEnd * 0.85),
+          path: Math.max(small ? 0 : toResults, toLayers) * (1 - toEnd),
+        });
+        const { index, reveal } = revealAt((inside - 0.02) / 0.94);
+        current.setScrub(toLayers > 0.5 ? reveal : null);
+        setStep(index);
+        const here = [finish, layers, results].find(({ current: part }) => top(part) < height / 2);
+        setSection(here?.current?.id ?? "");
+
+        const tags = layerTags.current;
+        if (tags) {
+          tags.style.opacity = String(ramp(current.split, 0.7, 1));
+          for (const tag of tags.children) {
+            const label = tag as HTMLElement;
+            const y = current.layerTop(Number(label.dataset.layer));
+            label.style.transform = `translateY(${y}px)`;
+          }
+        }
+      });
+    } catch {
+      return; // Without WebGL the page still searches.
+    }
+    scene.current = drawing;
+    return () => {
+      drawing.destroy();
+      scene.current = null;
+    };
+  }, [map]);
+
+  useEffect(() => {
+    scene.current?.setDark(theme === "dark");
+  }, [theme, map]);
+
+  useEffect(() => {
+    const found = response?.results.flatMap(({ internalId }) => internalId ?? []) ?? [];
+    scene.current?.setPath(buildPath(response?.trace?.steps ?? [], found), found);
+  }, [response, map]);
+
+  // Back and Forward step through past searches.
+  useEffect(() => {
+    function restore() {
+      // Links to a section also land here, with the same search.
+      if (saved || window.location.search === address.current) {
+        return;
+      }
+      const asked = new URLSearchParams(window.location.search).has("q");
+      const past = parseSearchParams(window.location.search, catalog);
+      setText(asked ? past.query : "");
+      setFoundText(past.query);
+      const next = { ...search, ...past };
+      setSearch(next);
+      void run(next, "none");
+    }
+    window.addEventListener("popstate", restore);
+    return () => window.removeEventListener("popstate", restore);
+  }, [catalog, run, saved, search]);
+
+  useEffect(() => {
+    function focusSearch(event: KeyboardEvent) {
+      const typing = event.target instanceof HTMLElement && event.target.matches("input, select");
+      if (event.key === "/" && !typing && !event.metaKey && !event.ctrlKey) {
+        event.preventDefault();
+        const past = (results.current?.getBoundingClientRect().top ?? Infinity) < window.innerHeight / 2;
+        const box = past ? resultsInput.current : heroInput.current;
+        box?.focus();
+        box?.select();
+      }
+    }
+    window.addEventListener("keydown", focusSearch);
+    return () => window.removeEventListener("keydown", focusSearch);
+  }, []);
+
+  /** Sliders search as they move, a moment after the last change. */
+  function adjust(change: Partial<Search>) {
+    const next = { ...search, ...change };
+    setSearch(next);
+    window.clearTimeout(wait.current);
+    wait.current = window.setTimeout(() => void run(next), 70);
   }
 
-  const activeFilters = response
-    ? Object.entries(response.filters).map(([key, value]) => `${key}: ${value}`)
-    : [];
+  function ask(change: Partial<Search> & { query: string }) {
+    const query = change.query.trim();
+    if (query.length < 2) {
+      return;
+    }
+    const next = { ...search, ...change, query };
+    window.clearTimeout(wait.current);
+    setSearch(next);
+    setText(query);
+    setFoundText(query);
+    void run(next, "push");
+    // Move on to the results, which also closes a phone's keyboard.
+    results.current?.focus({ preventScroll: true });
+    const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    results.current?.scrollIntoView({ behavior: still ? "auto" : "smooth" });
+  }
+
+  const compared = response?.trace?.compared;
+  const layerSizes = map?.layerSizes ?? [];
+  const suggestions = [
+    ...recent.map((item) => ({ ...item, key: serializeSearchParams(item) })),
+    ...EXAMPLES.map((query) => ({ query, key: query })),
+  ]
+    .filter((item, index, all) => all.findIndex(({ query }) => query === item.query) === index)
+    .slice(0, 3);
 
   return (
-    <main>
-      <a className="skip-link" href="#search">
-        Skip to search
-      </a>
+    <>
+      <a className="skip" href="#results">Skip to results</a>
+      <canvas ref={canvas} className="sky" aria-hidden="true" />
+      <div ref={layerTags} className="layer-tags" aria-hidden="true">
+        {layerSizes.map((size, layer) => (
+          <span key={layer} data-layer={layer}>
+            {size.toLocaleString("en-US")} {size === 1 ? "paper" : "papers"}
+          </span>
+        ))}
+      </div>
 
-      <header className="site-header">
-        <div className="header-inner">
-          <a className="wordmark" href="#" aria-label="wick home">
-            <span>wick</span>
-          </a>
-          <nav aria-label="Primary navigation">
-            <a href="#search">Search</a>
-            <a href="#system">How it works</a>
-            <a href="#benchmarks">Benchmarks</a>
+      <header className="bar">
+        <Glass className="bar-glass" radius={28} bezel={16} bend={40} blur={9}>
+          <a className="name" href="#top" translate="no">wick</a>
+          <nav aria-label="Main">
+            {SECTIONS.map(({ id, name }) => (
+              <a key={id} href={`#${id}`} aria-current={section === id ? "location" : undefined}>
+                {name}
+              </a>
+            ))}
           </nav>
-          <a
-            className="maker-link"
-            href="https://shlok.fyi/"
-            target="_blank"
-            rel="noreferrer"
-          >
-            made by shlok.fyi
-          </a>
-        </div>
+          <ThemeSwitch />
+        </Glass>
       </header>
 
-      <section className="hero-shell" aria-labelledby="intro-title">
-        <Droplets
-          className="rain-window"
-          intensity={0.62}
-          speed={0.7}
-          scale={0.55}
-          dropWidth={0.75}
-          dropLength={1.35}
-          refraction={0.12}
-          blur={0.7}
-          vignette={0.38}
-          fallSpeed={0.72}
-          staticDrops={0.3}
-          interactionRadius={0.12}
-          interactionStrength={0.72}
-          interactionDistortion={1.2}
-          tint={[0.28, 0.34, 0.46]}
-          tintStrength={0.07}
+      <main id="top">
+        <section className="hero" aria-labelledby="title">
+          <Dither as="h1" id="title">
+            <span className="line">Search by</span> <span className="line">meaning.</span>
+          </Dither>
+          <p className="lede">
+            <span className="line">Every point is a research paper.</span>{" "}
+            <span className="line">wick finds the ones closest to your idea.</span>
+          </p>
+          <Ask ref={heroInput} value={text} onChange={setText} onAsk={() => ask({ query: text })} />
+          <div className="shortcuts">
+            <span id="try">Try</span>
+            <ul aria-labelledby="try">
+              {suggestions.map(({ key, ...item }) => (
+                <li key={key}>
+                  <button type="button" onClick={() => ask(item)}>{item.query}</button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </section>
+
+        <section
+          className="found"
+          id="results"
+          ref={results}
+          tabIndex={-1}
+          aria-labelledby="found-title"
         >
-          <div className="weather-scene">
-            <div className="window-frame" aria-hidden="true">
-              <span />
-              <span />
+          <div className="found-list">
+            <Dither id="found-title">Closest papers</Dither>
+            <Ask
+              ref={resultsInput}
+              value={foundText}
+              onChange={setFoundText}
+              onAsk={() => ask({ query: foundText })}
+            />
+            <div className="found-tools">
+              <p role="status">
+                {saved
+                  ? "A saved search. Live search is not running."
+                  : response
+                    ? `${response.results.length} of ${catalog.records.toLocaleString("en-US")} papers`
+                    : "Searching…"}
+              </p>
+              {response && !saved ? (
+                <CopyButton label="Copy link" text={() => window.location.href} />
+              ) : null}
             </div>
-            <div className="city" aria-hidden="true">
-              <i />
-              <i />
-              <i />
-              <i />
-              <i />
-              <i />
-              <i />
-            </div>
-            <div className="city-lights" aria-hidden="true">
-              <i />
-              <i />
-              <i />
-              <i />
-              <i />
-            </div>
-            <div className="hero-content">
-              <h1 id="intro-title">
-                Find the paper
-                <span>you mean.</span>
-              </h1>
-              <div className="hero-copy">
-                <p>
-                  wick is a lightweight vector database. Describe an idea to find
-                  similar papers.
+            <div className="found-rows" data-loading={loading || undefined} aria-busy={loading}>
+              {error ? (
+                <p className="problem" role="alert">
+                  {error} Check that wick and the embedding service are running, then search again.
                 </p>
-                <a href="#search">Start searching</a>
-              </div>
-            </div>
-            <p className="corpus-line">
-              {hostedDemo ? "Demo only. Saved local search across " : ""}
-              {catalog.records.toLocaleString()} {catalog.label} records
-              {hostedDemo ? " shown below" : " ready"}
-              {catalog.attributionLabel && catalog.attributionUrl ? (
-                <>
-                  {" "}
-                  from{" "}
-                  <a href={catalog.attributionUrl} target="_blank" rel="noreferrer">
-                    arXiv
-                  </a>
-                </>
               ) : null}
-            </p>
-          </div>
-        </Droplets>
-      </section>
-
-      <section className="search-deck" id="search" aria-labelledby="search-title">
-        <form className="search-workspace" onSubmit={submit}>
-          <div className="search-heading">
-            <div>
-              <h2 id="search-title">Search papers</h2>
-              <p>Use a question, problem, or short description.</p>
-            </div>
-            {hostedDemo ? (
-              <div className="hosted-demo-notice" role="status">
-                <strong>Demo only. Live search is not running here.</strong>
-                <p>Saved results only. New questions cannot be searched here.</p>
-              </div>
-            ) : null}
-          </div>
-
-          <div className="query-row">
-            <label htmlFor="query">
-              {hostedDemo ? "Saved research question" : "What are you researching?"}
-            </label>
-            <textarea
-              id="query"
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              rows={3}
-              minLength={2}
-              maxLength={1_000}
-              placeholder="Describe the research you want to find."
-              readOnly={hostedDemo}
-            />
-            <button
-              type="submit"
-              className={hostedDemo ? "saved-run" : undefined}
-              disabled={loading || hostedDemo}
-            >
-              <span>
-                {loading ? "Searching" : hostedDemo ? "Saved local run" : "Search papers"}
-              </span>
-              {loading ? (
-                <Loader label="Searching papers" size={18} />
-              ) : !hostedDemo ? (
-                <span className="button-arrow" aria-hidden="true">
-                  ↗
-                </span>
+              {response?.results.length === 0 ? (
+                <p className="problem">No papers match. Set Field to Any, or use broader words.</p>
               ) : null}
-            </button>
-          </div>
-
-          <div className="filters" aria-label="Search filters">
-            <FilterSelect
-              id="year"
-              label="Year"
-              value={filters.year}
-              options={catalog.years.map(String)}
-              disabled={hostedDemo}
-              onChange={(year) => setFilters((current) => ({ ...current, year }))}
-            />
-            <FilterSelect
-              id="field"
-              label="Field"
-              value={filters.field}
-              options={catalog.fields}
-              disabled={hostedDemo}
-              onChange={(field) => setFilters((current) => ({ ...current, field }))}
-            />
-            <FilterSelect
-              id="source"
-              label="Source"
-              value={filters.source}
-              options={catalog.sources}
-              disabled={hostedDemo}
-              onChange={(source) => setFilters((current) => ({ ...current, source }))}
-            />
-            <FilterSelect
-              id="result-count"
-              label="Results"
-              value={String(topK)}
-              options={RESULT_COUNTS.map(String)}
-              includeAny={false}
-              disabled={hostedDemo}
-              onChange={(value) =>
-                setTopK(Number(value) as (typeof RESULT_COUNTS)[number])
-              }
-            />
-            <button
-              className="clear-button"
-              type="button"
-              onClick={() => setFilters(EMPTY_FILTERS)}
-              disabled={hostedDemo || (!filters.year && !filters.field && !filters.source)}
-            >
-              Clear
-            </button>
-          </div>
-
-          {recentSearches.length > 1 ? (
-            <div className="recent-searches">
-              <span>Recent</span>
-              <div>
-                {recentSearches.slice(1, 4).map((search) => (
-                  <button
-                    type="button"
-                    key={`${search.savedAt}-${serializeSearchParams(search)}`}
-                    onClick={() => selectRecentSearch(search)}
-                    title={search.query}
-                  >
-                    {search.query}
-                  </button>
+              <ol>
+                {response?.results.map((result) => (
+                  <Paper
+                    key={result.id}
+                    result={result}
+                    onPoint={(on) =>
+                      scene.current?.setHover(on ? (result.internalId ?? null) : null)
+                    }
+                  />
                 ))}
-              </div>
+              </ol>
             </div>
-          ) : null}
-        </form>
-      </section>
-
-      <section className="results-section" aria-labelledby="results-title" aria-busy={loading}>
-        <div className="results-header">
-          <div>
-            <h2 id="results-title">Results</h2>
-            <p aria-live="polite">{resultSummary(response, loading, hostedDemo)}</p>
           </div>
-          <div className="results-tools">
-            {response && !hostedDemo ? (
-              <button type="button" onClick={() => void copySearchLink()}>
-                {copyLabel}
-              </button>
-            ) : null}
-            {response ? (
-              <dl className="timing">
-                <Metric label="Embed" value={`${response.timing.embeddingMs.toFixed(0)} ms`} />
-                <Metric label="wick" value={`${response.timing.runeMs.toFixed(2)} ms`} />
-                <Metric label="Total" value={`${response.timing.totalMs.toFixed(0)} ms`} />
+
+          <aside className="tune" aria-label="Search settings">
+            <Glass className="tune-glass" radius={32} bezel={26} bend={70} blur={5}>
+              <dl>
+                <div>
+                  <dt>Search time</dt>
+                  <dd>
+                    {response ? showTime(response.timing.wickMs) : "0.00"}
+                    <small>ms</small>
+                  </dd>
+                </div>
+                <div>
+                  <dt>Comparisons</dt>
+                  <dd>{compared === undefined ? "n/a" : compared.toLocaleString("en-US")}</dd>
+                </div>
               </dl>
-            ) : null}
-          </div>
-        </div>
+              <Slider
+                label="Depth"
+                valueText={String(search.depth)}
+                value={depthToStep(search.depth)}
+                max={DEPTH_STEPS}
+                ends={["Faster", "More thorough"]}
+                disabled={saved}
+                onChange={(value) => adjust({ depth: stepToDepth(value) })}
+              />
+              <Slider
+                label="Results"
+                valueText={String(search.topK)}
+                value={Math.max(0, COUNTS.findIndex((count) => count === search.topK))}
+                max={COUNTS.length - 1}
+                ends={[String(COUNTS[0]), String(COUNTS[COUNTS.length - 1])]}
+                disabled={saved}
+                onChange={(index) => adjust({ topK: COUNTS[index] })}
+              />
+              <Choice
+                label="Field"
+                value={search.filters.field}
+                options={catalog.fields}
+                name={fieldName}
+                disabled={saved}
+                onChange={(field) => adjust({ filters: { ...search.filters, field } })}
+              />
+              {catalog.years.length > 1 ? (
+                <Choice
+                  label="Year"
+                  value={search.filters.year}
+                  options={catalog.years.map(String)}
+                  disabled={saved}
+                  onChange={(year) => adjust({ filters: { ...search.filters, year } })}
+                />
+              ) : null}
+              {catalog.sources.length > 1 ? (
+                <Choice
+                  label="Source"
+                  value={search.filters.source}
+                  options={catalog.sources}
+                  disabled={saved}
+                  onChange={(source) => adjust({ filters: { ...search.filters, source } })}
+                />
+              ) : null}
+            </Glass>
+          </aside>
+        </section>
 
-        {hostedDemo ? (
-          <div className="demo-results-note" role="status">
-            <strong>Demo content only.</strong>
-            <span>Saved local results. New queries are unavailable here.</span>
+        <section className="layers" id="layers" ref={layers} aria-labelledby="layers-title">
+          <div className="layers-stage">
+            <Dither id="layers-title">
+              <span className="line">{catalog.records.toLocaleString("en-US")} papers.</span>{" "}
+              <span className="line">
+                {compared ? compared.toLocaleString("en-US") : "A few hundred"} comparisons.
+              </span>
+            </Dither>
+            <ol className="steps">
+              {STEPS.map(({ title, text: words }, index) => (
+                <li key={title} aria-current={step === index ? "step" : undefined}>
+                  <h3>{title}</h3>
+                  <p>{words}</p>
+                </li>
+              ))}
+            </ol>
           </div>
-        ) : null}
+        </section>
 
-        {activeFilters.length > 0 ? (
-          <div className="active-filters">
-            <strong>Applied</strong>
-            <span>{activeFilters.join("  ·  ")}</span>
-          </div>
-        ) : null}
+        <section className="finish" id="use" ref={finish} aria-labelledby="use-title">
+          <Dither id="use-title" className="statement" scrub>
+            A vector database written from scratch in C++. Its index, storage and crash recovery are all its own.
+          </Dither>
+          <UseIt query={response?.query ?? search.query} topK={search.topK} depth={search.depth} />
+        </section>
+      </main>
 
-        {error ? (
-          <div className="message error-message" role="alert">
-            <strong>Search unavailable.</strong>
-            <span>{error}</span>
-          </div>
-        ) : null}
-
-        {!error && response?.results.length === 0 ? (
-          <div className="message">
-            No papers match this search. Remove a filter or use a broader description.
-          </div>
-        ) : null}
-
-        <ol className={loading ? "result-list loading" : "result-list"}>
-          {response?.results.map((result) => (
-            <li
-              key={result.id}
-              style={{ "--result-delay": `${Math.min(result.rank, 8) * 40}ms` } as CSSProperties}
-            >
-              <span className="rank">{String(result.rank).padStart(2, "0")}</span>
-              <article>
-                <header className="paper-heading">
-                  <div>
-                    <p className="paper-meta">
-                      {result.metadata.field} <span>·</span> {result.metadata.year}
-                    </p>
-                    <h3>
-                      {result.metadata.url ? (
-                        <a href={result.metadata.url} target="_blank" rel="noreferrer">
-                          {result.metadata.title}
-                        </a>
-                      ) : (
-                        result.metadata.title
-                      )}
-                    </h3>
-                  </div>
-                  <div
-                    className="score"
-                    aria-label={`${Math.round(result.similarity * 100)}% similar`}
-                  >
-                    <strong>{Math.round(result.similarity * 100)}%</strong>
-                    <span className="score-track" aria-hidden="true">
-                      <span
-                        style={{ width: `${Math.max(0, result.similarity) * 100}%` }}
-                      />
-                    </span>
-                    <small>similarity</small>
-                  </div>
-                </header>
-                <details className="paper-abstract">
-                  <summary>
-                    <span className="abstract-open-label">Read abstract</span>
-                    <span className="abstract-close-label">Hide abstract</span>
-                    <span className="abstract-toggle" aria-hidden="true">
-                      +
-                    </span>
-                  </summary>
-                  <div className="abstract-body">
-                    <p className="abstract">{result.metadata.abstract}</p>
-                  </div>
-                </details>
-                <footer>
-                  <span className="authors">{result.metadata.authors.join(", ")}</span>
-                  <span>{result.metadata.source}</span>
-                  {result.metadata.url ? (
-                    <a href={result.metadata.url} target="_blank" rel="noreferrer">
-                      Open paper
-                    </a>
-                  ) : null}
-                </footer>
-              </article>
-            </li>
+      <footer>
+        <a className="name" href="#top" translate="no">wick</a>
+        <nav aria-label="Footer">
+          {SECTIONS.map(({ id, name }) => (
+            <a key={id} href={`#${id}`}>{name}</a>
           ))}
-        </ol>
-      </section>
-
-      <section className="system-section" id="system" aria-labelledby="system-title">
-        <div className="section-intro">
-          <h2 id="system-title">How it works</h2>
-          <p>
-            One embedding request. One local vector search. Metadata filters are
-            applied before wick returns the nearest records.
-          </p>
-        </div>
-        <dl className="system-grid">
-          <SystemFact label="Engine" value="C++20" detail="Persistent local storage" />
-          <SystemFact label="Index" value="HNSW" detail="Cosine distance" />
-          <SystemFact
-            label="Embedding"
-            value={response ? shortModel(response.model) : "all-MiniLM-L6-v2"}
-            detail={response ? `${response.dimensions} dimensions` : "384 dimensions"}
-          />
-          <SystemFact
-            label="Corpus"
-            value={catalog.records.toLocaleString()}
-            detail={catalog.kind === "public" ? "public papers" : "original papers"}
-          />
-        </dl>
-      </section>
-
-      <section className="benchmark-section" id="benchmarks" aria-labelledby="benchmark-title">
-        <div>
-          <h2 id="benchmark-title">Benchmarks</h2>
-          <p>
-            wick records retrieval quality and system cost together, using
-            repeatable local workloads.
-          </p>
-        </div>
-        <dl>
-          <div>
-            <dt>Quality</dt>
-            <dd>Recall@k checked against independent exact results</dd>
-          </div>
-          <div>
-            <dt>Speed</dt>
-            <dd>P50, P95, P99, QPS, and insertion throughput</dd>
-          </div>
-          <div>
-            <dt>System</dt>
-            <dd>Memory, disk use, startup time, and recovery time</dd>
-          </div>
-        </dl>
-      </section>
-
-      <footer className="site-footer">
-        <a className="wordmark footer-wordmark" href="#">
-          <span>wick</span>
-        </a>
-        <p>A lightweight vector database for fast similarity search.</p>
-        <a className="footer-maker" href="https://shlok.fyi/" target="_blank" rel="noreferrer">
-          made by shlok.fyi
-        </a>
+        </nav>
+        <p>
+          Papers from <a href="https://arxiv.org/">arXiv</a>. Made by{" "}
+          <a href="https://shlok.fyi/">shlok.fyi</a>
+        </p>
       </footer>
-    </main>
+    </>
   );
 }
 
-function FilterSelect({
-  id,
-  label,
-  value,
-  options,
-  includeAny = true,
-  disabled = false,
-  onChange,
-}: {
-  id: string;
-  label: string;
-  value: string;
-  options: readonly string[];
-  includeAny?: boolean;
-  disabled?: boolean;
-  onChange: (value: string) => void;
-}) {
-  return (
-    <label className="filter-select" htmlFor={id}>
-      <span>{label}</span>
-      <select
-        id={id}
-        value={value}
-        disabled={disabled}
-        onChange={(event) => onChange(event.target.value)}
-      >
-        {includeAny ? <option value="">Any</option> : null}
-        {options.map((option) => (
-          <option value={option} key={option}>
-            {option}
-          </option>
-        ))}
-      </select>
-    </label>
-  );
+/** Keeps the readout to four characters, so it never pushes its neighbor. */
+function showTime(ms: number) {
+  return ms.toFixed(ms < 10 ? 2 : ms < 100 ? 1 : 0);
 }
 
-function Metric({ label, value }: { label: string; value: string }) {
-  return (
-    <div>
-      <dt>{label}</dt>
-      <dd>{value}</dd>
-    </div>
-  );
+/** Gives each step an even share of the scroll, whatever share of layers it covers. */
+function revealAt(progress: number) {
+  const at = Math.min(Math.max(progress, 0), 1) * STEPS.length;
+  const index = Math.min(Math.floor(at), STEPS.length - 1);
+  const from = index === 0 ? 0 : STEPS[index - 1].until;
+  return { index, reveal: from + (STEPS[index].until - from) * (at - index) };
 }
 
-function SystemFact({
-  label,
-  value,
-  detail,
-}: {
-  label: string;
-  value: string;
-  detail: string;
-}) {
-  return (
-    <div>
-      <dt>{label}</dt>
-      <dd>{value}</dd>
-      <small>{detail}</small>
-    </div>
-  );
+function ramp(value: number, from: number, to: number) {
+  const t = Math.min(Math.max((value - from) / (to - from), 0), 1);
+  return t * t * (3 - 2 * t);
 }
 
-function shortModel(model: string) {
-  return model.split("/").at(-1) ?? model;
+function stepToDepth(step: number) {
+  return Math.round(DEPTH.min * (DEPTH.max / DEPTH.min) ** (step / DEPTH_STEPS));
 }
 
-function resultSummary(
-  response: SearchResponse | null,
-  loading: boolean,
-  hostedDemo: boolean,
-) {
-  if (loading && !response) {
-    return "Running the first search.";
+function depthToStep(depth: number) {
+  return Math.round((Math.log(depth / DEPTH.min) / Math.log(DEPTH.max / DEPTH.min)) * DEPTH_STEPS);
+}
+
+async function loadCatalog(): Promise<CorpusCatalog | null> {
+  try {
+    const reply = await fetch("/api/status", { cache: "no-store" });
+    const body = (await reply.json()) as { ready: boolean; catalog: CorpusCatalog };
+    return reply.ok && body.ready ? body.catalog : null;
+  } catch {
+    return null;
   }
-  if (loading) {
-    return "Updating the results.";
+}
+
+async function loadMap(): Promise<PaperMap | null> {
+  try {
+    const [rows, fields] = await Promise.all([fetch("/papers.map"), fetch("/papers.json")]);
+    return rows.ok && fields.ok
+      ? parsePaperMap(await rows.arrayBuffer(), (await fields.json()) as string[])
+      : null;
+  } catch {
+    return null;
   }
-  if (!response) {
-    return "Run a search to see matching papers.";
-  }
-  const paperLabel = response.results.length === 1 ? "paper" : "papers";
-  if (hostedDemo) {
-    return `Demo only. ${response.results.length} saved ${paperLabel} from a local run`;
-  }
-  return `${response.results.length} ${paperLabel} for “${response.query}”`;
 }

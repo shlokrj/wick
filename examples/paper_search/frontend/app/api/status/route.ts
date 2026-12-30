@@ -9,23 +9,23 @@ import {
 } from "@/lib/catalog";
 
 const EMBEDDING_URL = process.env.EMBEDDING_URL ?? "http://127.0.0.1:8000";
-const RUNE_URL = process.env.RUNE_URL ?? "http://127.0.0.1:8080";
+const WICK_URL = process.env.WICK_URL ?? "http://127.0.0.1:8080";
 const CATALOG_PATH = process.env.PAPER_CATALOG_PATH;
 
 export async function GET() {
   try {
-    const [runeResponse, embeddingResponse, catalog] = await Promise.all([
-      fetch(`${RUNE_URL}/v1/status`, { cache: "no-store" }),
+    const [wickResponse, embeddingResponse, catalog] = await Promise.all([
+      fetch(`${WICK_URL}/v1/status`, { cache: "no-store" }),
       fetch(`${EMBEDDING_URL}/health`, { cache: "no-store" }),
       loadCatalog(),
     ]);
 
-    if (!runeResponse.ok || !embeddingResponse.ok) {
+    if (!wickResponse.ok || !embeddingResponse.ok) {
       throw new Error("A demo service is not ready.");
     }
 
-    const [rune, embedding] = (await Promise.all([
-      runeResponse.json(),
+    const [wick, embedding] = (await Promise.all([
+      wickResponse.json(),
       embeddingResponse.json(),
     ])) as [
       { status: string; active_records: number },
@@ -33,13 +33,13 @@ export async function GET() {
     ];
 
     return NextResponse.json({
-      ready: rune.status === "ready" && embedding.status === "ok",
-      records: rune.active_records,
+      ready: wick.status === "ready" && embedding.status === "ok",
+      records: wick.active_records,
       model: embedding.model,
       dimensions: embedding.dimensions,
       catalog: {
         ...catalog,
-        records: rune.active_records,
+        records: wick.active_records,
       },
     });
   } catch {

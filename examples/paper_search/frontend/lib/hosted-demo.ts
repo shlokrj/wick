@@ -1,4 +1,5 @@
 import type { CorpusCatalog } from "./catalog";
+import type { SearchTrace } from "./search-path";
 
 export type PaperMetadata = {
   title: string;
@@ -13,6 +14,8 @@ export type PaperMetadata = {
 export type SearchResult = {
   rank: number;
   id: string;
+  /** Position in the collection. Missing in saved results. */
+  internalId?: number;
   distance: number;
   similarity: number;
   metadata: PaperMetadata;
@@ -28,9 +31,11 @@ export type SearchResponse = {
   results: SearchResult[];
   model: string;
   dimensions: number;
+  /** The papers the engine visited. Null when it cannot report them. */
+  trace?: SearchTrace | null;
   timing: {
     embeddingMs: number;
-    runeMs: number;
+    wickMs: number;
     totalMs: number;
   };
 };
@@ -57,7 +62,7 @@ export const HOSTED_DEMO_RESPONSE: SearchResponse = {
   dimensions: 384,
   timing: {
     embeddingMs: 546,
-    runeMs: 7.22,
+    wickMs: 7.22,
     totalMs: 556,
   },
   results: [

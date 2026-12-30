@@ -2,6 +2,9 @@ import { DEFAULT_CATALOG } from "./catalog";
 
 export const DEMO_QUERY = DEFAULT_CATALOG.defaultQuery;
 
+/** How many candidates the engine keeps while searching (ef_search). */
+export const DEPTH = { min: 8, max: 512, initial: 64 } as const;
+
 export type SearchFilters = {
   year?: number;
   field?: string;
@@ -11,6 +14,7 @@ export type SearchFilters = {
 export type ValidatedSearch = {
   query: string;
   topK: number;
+  depth: number;
   filters: SearchFilters;
 };
 
@@ -20,7 +24,7 @@ type Predicate = {
   value: number | string;
 };
 
-export type RuneFilter = Predicate | { and: Predicate[] };
+export type WickFilter = Predicate | { and: Predicate[] };
 
 export class SearchInputError extends Error {}
 
@@ -39,11 +43,23 @@ export function validateSearchRequest(value: unknown): ValidatedSearch {
     throw new SearchInputError("topK must be an integer between 1 and 20.");
   }
 
+  const depth = value.depth === undefined ? DEPTH.initial : value.depth;
+  if (
+    typeof depth !== "number" ||
+    !Number.isInteger(depth) ||
+    depth < DEPTH.min ||
+    depth > DEPTH.max
+  ) {
+    throw new SearchInputError(
+      `depth must be an integer between ${DEPTH.min} and ${DEPTH.max}.`,
+    );
+  }
+
   const filters = validateFilters(value.filters);
-  return { query, topK, filters };
+  return { query, topK, depth, filters };
 }
 
-export function buildRuneFilter(filters: SearchFilters): RuneFilter | undefined {
+export function buildWickFilter(filters: SearchFilters): WickFilter | undefined {
   const predicates: Predicate[] = [];
   if (filters.year !== undefined) {
     predicates.push({ field: "year", operator: "eq", value: filters.year });

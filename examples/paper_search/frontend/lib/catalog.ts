@@ -15,7 +15,7 @@ export type CorpusCatalog = {
 
 export const DEFAULT_CATALOG: CorpusCatalog = {
   kind: "synthetic",
-  label: "original Rune demo",
+  label: "original wick demo",
   records: 18,
   years: [2025, 2024, 2023, 2022, 2021, 2020],
   fields: [
@@ -42,7 +42,7 @@ export const DEFAULT_CATALOG: CorpusCatalog = {
     "Embodied systems workshop",
     "Marine imaging notes",
     "Molecular systems preprints",
-    "Rune demo proceedings",
+    "wick demo proceedings",
     "Systems research exchange",
   ],
   defaultQuery: "How does animal orientation affect image-based weight estimation?",

@@ -1,52 +1,42 @@
-import type { Metadata } from "next";
-import { Lato, Poppins } from "next/font/google";
+import type { Metadata, Viewport } from "next";
+import { Funnel_Display, Funnel_Sans, Geist_Mono } from "next/font/google";
 
 import "./globals.css";
 
-const lato = Lato({
-  subsets: ["latin"],
-  weight: ["400", "700", "900"],
-  variable: "--font-lato",
-  display: "swap",
-});
-
-const poppins = Poppins({
-  subsets: ["latin"],
-  weight: ["500", "600", "700"],
-  variable: "--font-poppins",
-  display: "swap",
-});
+const display = Funnel_Display({ subsets: ["latin"], variable: "--font-display", display: "swap" });
+const sans = Funnel_Sans({ subsets: ["latin"], variable: "--font-sans", display: "swap" });
+const mono = Geist_Mono({ subsets: ["latin"], variable: "--font-mono", display: "swap" });
 
 const title = "wick";
-const description =
-  "A lightweight vector database for fast similarity search.";
+const description = "Search 100,000 research papers by meaning, on a vector database built from scratch.";
 
 export const metadata: Metadata = {
   title,
   description,
-  icons: {
-    icon: "/icon.svg?v=6",
-  },
-  openGraph: {
-    description,
-    title,
-    type: "website",
-  },
-  twitter: {
-    card: "summary",
-    description,
-    title,
-  },
+  icons: { icon: "/icon.svg?v=7" },
+  openGraph: { description, title, type: "website" },
+  twitter: { card: "summary", description, title },
 };
 
-export default function RootLayout({
-  children,
-}: Readonly<{
-  children: React.ReactNode;
-}>) {
+export const viewport: Viewport = { width: "device-width", initialScale: 1, themeColor: "#000000" };
+
+// Runs before the first paint, so the page never flashes the other theme.
+const pickTheme = `try{var t=localStorage.getItem("wick.theme")}catch(e){}
+document.documentElement.dataset.theme=t==="light"||t==="dark"?t:matchMedia("(prefers-color-scheme: light)").matches?"light":"dark";
+if(document.documentElement.dataset.theme==="light")document.querySelectorAll('meta[name="theme-color"]').forEach(function(m){m.content="#ffffff"})`;
+
+export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="en">
-      <body className={`${lato.variable} ${poppins.variable}`}>{children}</body>
+    <html
+      lang="en"
+      data-theme="dark"
+      suppressHydrationWarning
+      className={`${display.variable} ${sans.variable} ${mono.variable}`}
+    >
+      <body>
+        <script dangerouslySetInnerHTML={{ __html: pickTheme }} />
+        {children}
+      </body>
     </html>
   );
 }
