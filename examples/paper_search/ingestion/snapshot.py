@@ -176,7 +176,7 @@ def positive_integer(value: str) -> int:
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Build a Rune paper corpus from Cornell's official arXiv metadata snapshot."
+        description="Build a wick paper corpus from Cornell's official arXiv metadata snapshot."
     )
     parser.add_argument("snapshot", type=Path)
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)

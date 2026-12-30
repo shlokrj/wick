@@ -1,4 +1,4 @@
-#include "rune/wal/log_record.hpp"
+#include "wick/wal/log_record.hpp"
 
 #include <algorithm>
 #include <array>
@@ -9,11 +9,11 @@
 #include <utility>
 #include <vector>
 
-#include "rune/common/checksum.hpp"
-#include "rune/error.hpp"
-#include "rune/result.hpp"
+#include "wick/common/checksum.hpp"
+#include "wick/error.hpp"
+#include "wick/result.hpp"
 
-namespace rune::wal {
+namespace wick::wal {
 namespace {
 
 constexpr std::array<std::byte, 8> kWalMagic{
@@ -256,4 +256,4 @@ Result<LogRecord> decode_log_record(
   });
 }
 
-}  // namespace rune::wal
+}  // namespace wick::wal

@@ -1,10 +1,10 @@
-#include "rune/vector/validation.hpp"
+#include "wick/vector/validation.hpp"
 
 #include <cmath>
 #include <cstddef>
 #include <string>
 
-namespace rune::vector {
+namespace wick::vector {
 
 Status validate_vector(std::span<const float> values, std::size_t expected_dimensions,
                        DistanceMetric metric) {
@@ -39,4 +39,4 @@ Status validate_vector(std::span<const float> values, std::size_t expected_dimen
   return Status::success();
 }
 
-}  // namespace rune::vector
+}  // namespace wick::vector

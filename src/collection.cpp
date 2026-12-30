@@ -1,4 +1,4 @@
-#include "rune/collection.hpp"
+#include "wick/collection.hpp"
 
 #include <algorithm>
 #include <cassert>
@@ -13,17 +13,17 @@
 #include <utility>
 #include <vector>
 
-#include "rune/error.hpp"
-#include "rune/index/index_config.hpp"
-#include "rune/index/vector_index.hpp"
-#include "rune/metadata.hpp"
-#include "rune/record.hpp"
-#include "rune/result.hpp"
-#include "rune/types.hpp"
-#include "rune/vector/distance.hpp"
-#include "rune/vector/validation.hpp"
+#include "wick/error.hpp"
+#include "wick/index/index_config.hpp"
+#include "wick/index/vector_index.hpp"
+#include "wick/metadata.hpp"
+#include "wick/record.hpp"
+#include "wick/result.hpp"
+#include "wick/types.hpp"
+#include "wick/vector/distance.hpp"
+#include "wick/vector/validation.hpp"
 
-namespace rune {
+namespace wick {
 namespace {
 
 Status validate_collection_config(const CollectionConfig& config) {
@@ -374,4 +374,4 @@ Result<std::vector<SearchResult>> Collection::search(std::span<const float> quer
   return Result<std::vector<SearchResult>>::success(std::move(results));
 }
 
-}  // namespace rune
+}  // namespace wick

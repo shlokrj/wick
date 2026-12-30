@@ -12,30 +12,30 @@
 #include <utility>
 #include <vector>
 
-#include "rune/collection.hpp"
-#include "rune/error.hpp"
-#include "rune/index/hnsw_index.hpp"
-#include "rune/index/index_config.hpp"
-#include "rune/index/vector_index.hpp"
-#include "rune/metadata.hpp"
-#include "rune/record.hpp"
-#include "rune/types.hpp"
-#include "rune/vector/distance.hpp"
+#include "wick/collection.hpp"
+#include "wick/error.hpp"
+#include "wick/index/hnsw_index.hpp"
+#include "wick/index/index_config.hpp"
+#include "wick/index/vector_index.hpp"
+#include "wick/metadata.hpp"
+#include "wick/record.hpp"
+#include "wick/types.hpp"
+#include "wick/vector/distance.hpp"
 
 namespace {
 
-using rune::Collection;
-using rune::CollectionConfig;
-using rune::InternalId;
-using rune::Record;
-using rune::index::HnswConfig;
-using rune::index::HnswIndex;
-using rune::index::IndexConfig;
-using rune::index::IndexType;
-using rune::vector::DistanceMetric;
+using wick::Collection;
+using wick::CollectionConfig;
+using wick::InternalId;
+using wick::Record;
+using wick::index::HnswConfig;
+using wick::index::HnswIndex;
+using wick::index::IndexConfig;
+using wick::index::IndexType;
+using wick::vector::DistanceMetric;
 
 Record make_record(std::uint64_t id, std::vector<float> vector,
-                   rune::Metadata metadata = {}) {
+                   wick::Metadata metadata = {}) {
   return {
       .internal_id = InternalId{id},
       .external_id = "record-" + std::to_string(id),
@@ -201,15 +201,15 @@ TEST(HnswIndexTest, AdaptivelyOversamplesForMetadataFilters) {
   for (std::size_t index = 0; index < 64; ++index) {
     const std::array<float, 2> vector{
         static_cast<float>(index), static_cast<float>(index % 5U)};
-    rune::Metadata metadata{
+    wick::Metadata metadata{
         {"group", index >= 60U ? std::string("rare") : std::string("common")}};
     ASSERT_TRUE(collection.insert("item-" + std::to_string(index), vector,
                                   std::move(metadata)));
   }
 
-  const auto filter = rune::FilterExpression::comparison({
+  const auto filter = wick::FilterExpression::comparison({
       .field = "group",
-      .operation = rune::FilterOperator::kEqual,
+      .operation = wick::FilterOperator::kEqual,
       .value = std::string("rare"),
   });
   const std::array<float, 2> query{0.0F, 0.0F};
@@ -230,7 +230,7 @@ TEST(HnswIndexTest, ValidatesConfigurationAndSearchBreadth) {
       .index = hnsw_config(1, 32, 16),
   });
   ASSERT_FALSE(invalid_m);
-  EXPECT_EQ(invalid_m.error().code, rune::ErrorCode::kInvalidArgument);
+  EXPECT_EQ(invalid_m.error().code, wick::ErrorCode::kInvalidArgument);
 
   auto invalid_construction = Collection::create({
       .name = "bad-ef",
@@ -240,7 +240,7 @@ TEST(HnswIndexTest, ValidatesConfigurationAndSearchBreadth) {
   });
   ASSERT_FALSE(invalid_construction);
   EXPECT_EQ(invalid_construction.error().code,
-            rune::ErrorCode::kInvalidArgument);
+            wick::ErrorCode::kInvalidArgument);
 
   auto exact = Collection::create({
       .name = "exact",
@@ -253,7 +253,7 @@ TEST(HnswIndexTest, ValidatesConfigurationAndSearchBreadth) {
   const auto exact_with_ef = exact.value().search(
       std::array<float, 2>{1.0F, 1.0F}, 1, nullptr, {.ef_search = 8});
   ASSERT_FALSE(exact_with_ef);
-  EXPECT_EQ(exact_with_ef.error().code, rune::ErrorCode::kInvalidArgument);
+  EXPECT_EQ(exact_with_ef.error().code, wick::ErrorCode::kInvalidArgument);
 }
 
 TEST(HnswIndexTest, RecallAtTenExceedsDeterministicTarget) {
@@ -407,7 +407,7 @@ TEST(HnswSnapshotTest, RejectsCorruptionStalenessAndRecordMismatch) {
        {&corrupt_result, &unsupported_result, &stale_result, &truncated_result,
         &tombstone_result}) {
     ASSERT_FALSE(*result);
-    EXPECT_EQ(result->error().code, rune::ErrorCode::kCorruptionDetected);
+    EXPECT_EQ(result->error().code, wick::ErrorCode::kCorruptionDetected);
   }
 }
 
@@ -424,6 +424,47 @@ TEST(HnswSnapshotTest, RoundTripsAnEmptyGraph) {
   ASSERT_TRUE(restored);
   EXPECT_EQ(restored.value()->size(), 0U);
   EXPECT_FALSE(restored.value()->entry_point().has_value());
+}
+
+TEST(HnswIndexTest, TracesTheVisitedPathWithoutChangingResults) {
+  HnswIndex graph({.m = 4, .ef_construction = 32, .ef_search = 16, .seed = 7},
+                  DistanceMetric::kEuclidean);
+  std::vector<Record> records;
+  for (std::uint64_t id = 0; id < 200; ++id) {
+    records.push_back(make_record(id, {static_cast<float>(id % 20U),
+                                       static_cast<float>(id / 20U)}));
+    ASSERT_TRUE(graph.insert(InternalId{id}, records));
+  }
+
+  const std::vector<float> query{7.2F, 4.1F};
+  wick::index::SearchTrace trace;
+  const auto plain = graph.search(query, 5, records, nullptr, {});
+  const auto traced = graph.search(query, 5, records, nullptr, {.trace = &trace});
+  ASSERT_TRUE(plain);
+  ASSERT_TRUE(traced);
+  ASSERT_EQ(plain.value().size(), traced.value().size());
+  for (std::size_t rank = 0; rank < plain.value().size(); ++rank) {
+    EXPECT_EQ(plain.value()[rank].internal_id, traced.value()[rank].internal_id);
+  }
+
+  ASSERT_TRUE(trace.recorded);
+  EXPECT_EQ(trace.compared, trace.steps.size());
+  EXPECT_EQ(trace.steps.front().internal_id, *graph.entry_point());
+  EXPECT_EQ(trace.steps.front().level, graph.max_level());
+  std::set<std::uint64_t> bottom;
+  for (const auto& step : trace.steps) {
+    EXPECT_GE(*graph.node_level(step.internal_id), step.level);
+    if (step.from != step.internal_id) {
+      const auto neighbors = graph.neighbors(step.from, step.level);
+      EXPECT_NE(std::ranges::find(neighbors, step.internal_id), neighbors.end());
+    }
+    if (step.level == 0) {
+      bottom.insert(step.internal_id.value);
+    }
+  }
+  for (const auto& result : traced.value()) {
+    EXPECT_TRUE(bottom.contains(result.internal_id.value));
+  }
 }
 
 }  // namespace

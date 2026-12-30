@@ -5,12 +5,12 @@ from typing import Any
 
 import pytest
 
-from rune_bench.comparison import (
+from wick_bench.comparison import (
     ComparisonError,
     compare_artifacts,
     render_comparison,
 )
-from rune_bench.schema import BenchmarkArtifact
+from wick_bench.schema import BenchmarkArtifact
 
 
 def test_comparison_reports_cross_system_metric_deltas() -> None:
@@ -73,7 +73,7 @@ def test_comparison_rejects_incompatible_artifacts(
 def _artifact() -> BenchmarkArtifact:
     return BenchmarkArtifact.model_validate(
         {
-            "schema_version": "1",
+            "schema_version": "2",
             "profile": "smoke",
             "status": "success",
             "environment": {
@@ -84,8 +84,8 @@ def _artifact() -> BenchmarkArtifact:
                 "architecture": "arm64",
                 "cpu": "Apple M3",
                 "python_version": "3.12.13",
-                "rune_version": "0.1.0-dev",
-                "rune_binary_sha256": "a" * 64,
+                "wick_version": "0.1.0-dev",
+                "wick_binary_sha256": "a" * 64,
                 "build_type": "Release",
                 "compiler": "AppleClang 21.0.0",
             },
@@ -132,7 +132,7 @@ def _artifact() -> BenchmarkArtifact:
                         "queries_per_second": 1000.0,
                         "recall_at_k": 0.98,
                         "client_latency": _latency(1.0, 2.0, 3.0),
-                        "rune_latency": _latency(0.1, 0.2, 0.3),
+                        "wick_latency": _latency(0.1, 0.2, 0.3),
                     },
                     "resources": {
                         "peak_rss_bytes": 1000,

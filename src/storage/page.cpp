@@ -1,4 +1,4 @@
-#include "rune/storage/page.hpp"
+#include "wick/storage/page.hpp"
 
 #include <algorithm>
 #include <array>
@@ -8,11 +8,11 @@
 #include <span>
 #include <string>
 
-#include "rune/common/checksum.hpp"
-#include "rune/error.hpp"
-#include "rune/result.hpp"
+#include "wick/common/checksum.hpp"
+#include "wick/error.hpp"
+#include "wick/result.hpp"
 
-namespace rune::storage {
+namespace wick::storage {
 namespace {
 
 void write_u16(std::span<std::byte> output, std::size_t offset,
@@ -152,4 +152,4 @@ Result<Page> decode_page(std::span<const std::byte> bytes,
   return Result<Page>::success(std::move(page));
 }
 
-}  // namespace rune::storage
+}  // namespace wick::storage

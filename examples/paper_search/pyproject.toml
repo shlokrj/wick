@@ -3,15 +3,15 @@ requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [project]
-name = "rune-paper-search"
+name = "wick-paper-search"
 version = "0.1.0"
-description = "Embedding and ingestion services for Rune's paper-search demo"
+description = "Embedding and ingestion services for wick's paper-search demo"
 requires-python = ">=3.11"
 dependencies = [
   "fastapi>=0.140,<0.141",
   "httpx>=0.28,<0.29",
   "pydantic>=2.12,<3",
-  "rune-client>=0.1.0",
+  "wick-client>=0.1.0",
   "uvicorn[standard]>=0.40,<0.42",
 ]
 
@@ -45,5 +45,5 @@ strict = true
 packages = ["embedding_service", "ingestion"]
 
 [[tool.mypy.overrides]]
-module = ["sentence_transformers", "sentence_transformers.*"]
+module = ["sentence_transformers", "sentence_transformers.*", "sklearn.*"]
 ignore_missing_imports = true

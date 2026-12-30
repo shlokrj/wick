@@ -1,6 +1,6 @@
 include(FetchContent)
 
-function(rune_fetch_runtime_dependencies)
+function(wick_fetch_runtime_dependencies)
   set(JSON_BuildTests OFF CACHE BOOL "" FORCE)
   set(JSON_Install OFF CACHE BOOL "" FORCE)
   FetchContent_Declare(
@@ -27,7 +27,7 @@ function(rune_fetch_runtime_dependencies)
   FetchContent_MakeAvailable(nlohmann_json cpp_httplib)
 endfunction()
 
-function(rune_fetch_test_dependencies)
+function(wick_fetch_test_dependencies)
   set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
   set(BUILD_GMOCK OFF CACHE BOOL "" FORCE)
   FetchContent_Declare(

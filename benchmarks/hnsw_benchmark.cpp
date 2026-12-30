@@ -16,12 +16,12 @@
 #include <utility>
 #include <vector>
 
-#include "rune/collection.hpp"
-#include "rune/error.hpp"
-#include "rune/index/index_config.hpp"
-#include "rune/index/vector_index.hpp"
-#include "rune/record.hpp"
-#include "rune/vector/distance.hpp"
+#include "wick/collection.hpp"
+#include "wick/error.hpp"
+#include "wick/index/index_config.hpp"
+#include "wick/index/vector_index.hpp"
+#include "wick/record.hpp"
+#include "wick/vector/distance.hpp"
 
 namespace {
 
@@ -101,8 +101,8 @@ double elapsed_ms(Operation&& operation) {
       .count();
 }
 
-int report_error(const rune::Error& error) {
-  std::cerr << rune::to_string(error.code) << ": " << error.message << '\n';
+int report_error(const wick::Error& error) {
+  std::cerr << wick::to_string(error.code) << ": " << error.message << '\n';
   return EXIT_FAILURE;
 }
 
@@ -112,25 +112,25 @@ int main(int argument_count, char** arguments) {
   BenchmarkConfig config;
   if (!parse_arguments(argument_count, arguments, config) ||
       config.top_k > config.vectors ||
-      config.ef_search > rune::index::kMaxHnswEf) {
+      config.ef_search > wick::index::kMaxHnswEf) {
     std::cerr
-        << "usage: rune_hnsw_benchmark [--vectors N] [--dimensions N] "
+        << "usage: wick_hnsw_benchmark [--vectors N] [--dimensions N] "
            "[--queries N] [--top-k N] [--ef-search N]\n";
     return EXIT_FAILURE;
   }
 
-  auto exact_created = rune::Collection::create({
+  auto exact_created = wick::Collection::create({
       .name = "exact",
       .dimensions = config.dimensions,
-      .metric = rune::vector::DistanceMetric::kEuclidean,
+      .metric = wick::vector::DistanceMetric::kEuclidean,
   });
-  auto hnsw_created = rune::Collection::create({
+  auto hnsw_created = wick::Collection::create({
       .name = "hnsw",
       .dimensions = config.dimensions,
-      .metric = rune::vector::DistanceMetric::kEuclidean,
+      .metric = wick::vector::DistanceMetric::kEuclidean,
       .index =
           {
-              .type = rune::index::IndexType::kHnsw,
+              .type = wick::index::IndexType::kHnsw,
               .hnsw =
                   {
                       .m = 16,
@@ -146,8 +146,8 @@ int main(int argument_count, char** arguments) {
   if (!hnsw_created) {
     return report_error(hnsw_created.error());
   }
-  rune::Collection exact = std::move(exact_created).value();
-  rune::Collection hnsw = std::move(hnsw_created).value();
+  wick::Collection exact = std::move(exact_created).value();
+  wick::Collection hnsw = std::move(hnsw_created).value();
 
   std::mt19937 generator(static_cast<std::uint32_t>(config.seed));
   std::normal_distribution<float> distribution(0.0F, 1.0F);
@@ -162,7 +162,7 @@ int main(int argument_count, char** arguments) {
     std::ranges::generate(query, [&] { return distribution(generator); });
   }
 
-  rune::Error insertion_error;
+  wick::Error insertion_error;
   bool insertion_failed = false;
   const double exact_build_ms = elapsed_ms([&] {
     for (std::size_t index = 0; index < vectors.size(); ++index) {
@@ -193,9 +193,9 @@ int main(int argument_count, char** arguments) {
     return report_error(insertion_error);
   }
 
-  std::vector<std::vector<rune::SearchResult>> ground_truth;
+  std::vector<std::vector<wick::SearchResult>> ground_truth;
   ground_truth.reserve(queries.size());
-  rune::Error search_error;
+  wick::Error search_error;
   bool search_failed = false;
   const double exact_search_ms = elapsed_ms([&] {
     for (const auto& query : queries) {
@@ -245,7 +245,7 @@ int main(int argument_count, char** arguments) {
   const double hnsw_per_query = hnsw_search_ms / query_count;
 
   std::cout << std::fixed << std::setprecision(3)
-            << "rune hnsw benchmark\n"
+            << "wick hnsw benchmark\n"
             << "compiler=" << compiler_name() << " build=" << build_mode()
             << " hardware_threads=" << std::thread::hardware_concurrency()
             << '\n'

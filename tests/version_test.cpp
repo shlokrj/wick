@@ -1,7 +1,7 @@
 #include <gtest/gtest.h>
 
-#include "rune/version.hpp"
+#include "wick/version.hpp"
 
 TEST(VersionTest, ReportsDevelopmentVersion) {
-  EXPECT_EQ(rune::kVersion, "0.1.0-dev");
+  EXPECT_EQ(wick::kVersion, "0.1.0-dev");
 }

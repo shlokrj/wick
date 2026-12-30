@@ -9,12 +9,12 @@ from pathlib import Path
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
-from rune_client import (
+from wick_client import (
     CollectionAlreadyExistsError,
     CollectionNotFoundError,
     DistanceMetric,
     RecordInput,
-    RuneClient,
+    WickClient,
 )
 
 COLLECTION_NAME = "papers"
@@ -151,7 +151,7 @@ def embed_document_batch(
     return result
 
 
-def prepare_collection(client: RuneClient, dimensions: int, *, reset: bool) -> None:
+def prepare_collection(client: WickClient, dimensions: int, *, reset: bool) -> None:
     if reset:
         with suppress(CollectionNotFoundError):
             client.delete_collection(COLLECTION_NAME)
@@ -180,7 +180,7 @@ def prepare_collection(client: RuneClient, dimensions: int, *, reset: bool) -> N
             ) from None
 
 
-def find_resume_offset(client: RuneClient, papers: Sequence[Paper]) -> int:
+def find_resume_offset(client: WickClient, papers: Sequence[Paper]) -> int:
     try:
         existing = client.get_collection(COLLECTION_NAME)
     except CollectionNotFoundError:
@@ -208,7 +208,7 @@ def find_resume_offset(client: RuneClient, papers: Sequence[Paper]) -> int:
 
 
 def ingest_corpus(
-    rune: RuneClient,
+    wick: WickClient,
     embedding_client: httpx.Client,
     papers: Sequence[Paper],
     *,
@@ -226,7 +226,7 @@ def ingest_corpus(
 
     model: str | None = None
     dimensions: int | None = None
-    inserted = find_resume_offset(rune, papers) if resume else 0
+    inserted = find_resume_offset(wick, papers) if resume else 0
     first_offset = inserted
 
     for offset in range(first_offset, len(papers), batch_size):
@@ -240,13 +240,13 @@ def ingest_corpus(
         if dimensions is None:
             dimensions = result.dimensions
             model = result.model
-            prepare_collection(rune, dimensions, reset=reset)
+            prepare_collection(wick, dimensions, reset=reset)
 
         records = [
             RecordInput(id=paper.id, vector=vector, metadata=paper.metadata())
             for paper, vector in zip(batch, result.embeddings, strict=True)
         ]
-        rune.insert_batch(collection=COLLECTION_NAME, records=records)
+        wick.insert_batch(collection=COLLECTION_NAME, records=records)
         inserted += len(records)
         if on_progress is not None:
             on_progress(inserted, len(papers))
@@ -255,11 +255,11 @@ def ingest_corpus(
         result = embed_document_batch(embedding_client, papers[-1:])
         dimensions = result.dimensions
         model = result.model
-        prepare_collection(rune, dimensions, reset=False)
+        prepare_collection(wick, dimensions, reset=False)
         if on_progress is not None:
             on_progress(inserted, len(papers))
 
-    rune.flush()
+    wick.flush()
     if dimensions is None or model is None:
         raise ValueError("cannot ingest an empty corpus")
     return IngestionResult(
@@ -271,8 +271,8 @@ def ingest_corpus(
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Load the demo paper corpus into Rune.")
-    parser.add_argument("--rune-url", default="http://127.0.0.1:8080")
+    parser = argparse.ArgumentParser(description="Load the demo paper corpus into wick.")
+    parser.add_argument("--wick-url", default="http://127.0.0.1:8080")
     parser.add_argument("--embedding-url", default="http://127.0.0.1:8000")
     parser.add_argument("--corpus", type=Path, default=DEFAULT_CORPUS)
     parser.add_argument("--batch-size", type=int, default=32)
@@ -301,11 +301,11 @@ def main() -> None:
             next_progress = ((ingested // 1_000) + 1) * 1_000
 
     with (
-        RuneClient(args.rune_url, timeout=30.0) as rune,
+        WickClient(args.wick_url, timeout=30.0) as wick,
         httpx.Client(base_url=args.embedding_url, timeout=120.0) as embedding_client,
     ):
         result = ingest_corpus(
-            rune,
+            wick,
             embedding_client,
             papers,
             reset=args.reset,

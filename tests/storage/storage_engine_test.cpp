@@ -13,15 +13,15 @@
 
 #include <unistd.h>
 
-#include "rune/collection.hpp"
-#include "rune/error.hpp"
-#include "rune/index/index_config.hpp"
-#include "rune/metadata.hpp"
-#include "rune/storage/page.hpp"
-#include "rune/storage/paged_file.hpp"
-#include "rune/storage/storage_engine.hpp"
-#include "rune/vector/distance.hpp"
-#include "rune/wal/log_record.hpp"
+#include "wick/collection.hpp"
+#include "wick/error.hpp"
+#include "wick/index/index_config.hpp"
+#include "wick/metadata.hpp"
+#include "wick/storage/page.hpp"
+#include "wick/storage/paged_file.hpp"
+#include "wick/storage/storage_engine.hpp"
+#include "wick/vector/distance.hpp"
+#include "wick/wal/log_record.hpp"
 
 namespace {
 
@@ -30,7 +30,7 @@ class StorageEngineTest : public ::testing::Test {
   StorageEngineTest()
       : data_directory_(
             std::filesystem::temp_directory_path() /
-            ("rune-storage-test-" + std::to_string(::getpid()) + "-" +
+            ("wick-storage-test-" + std::to_string(::getpid()) + "-" +
              std::to_string(next_directory_.fetch_add(1)))) {}
 
   ~StorageEngineTest() override {
@@ -38,11 +38,11 @@ class StorageEngineTest : public ::testing::Test {
     std::filesystem::remove_all(data_directory_, error);
   }
 
-  [[nodiscard]] rune::CollectionConfig config() const {
+  [[nodiscard]] wick::CollectionConfig config() const {
     return {
         .name = "documents",
         .dimensions = 3,
-        .metric = rune::vector::DistanceMetric::kCosine,
+        .metric = wick::vector::DistanceMetric::kCosine,
     };
   }
 
@@ -56,7 +56,7 @@ class StorageEngineTest : public ::testing::Test {
 
   [[nodiscard]] std::filesystem::path wal_path() const {
     return data_directory_ / "documents" /
-           std::string(rune::storage::kWalFilename);
+           std::string(wick::storage::kWalFilename);
   }
 
   static std::atomic<std::uint64_t> next_directory_;
@@ -88,32 +88,32 @@ void append_binary_file(const std::filesystem::path& path,
 
 void append_paged_file(const std::filesystem::path& path,
                        std::span<const std::byte> bytes) {
-  auto file = rune::storage::PagedFile::open(
-      path, 2, rune::storage::PageFileMode::kOpenExisting);
+  auto file = wick::storage::PagedFile::open(
+      path, 2, wick::storage::PageFileMode::kOpenExisting);
   ASSERT_TRUE(file);
   ASSERT_TRUE(file.value()->append(bytes));
   ASSERT_TRUE(file.value()->flush());
 }
 
 std::uint64_t paged_file_size(const std::filesystem::path& path) {
-  auto file = rune::storage::PagedFile::open(
-      path, 2, rune::storage::PageFileMode::kOpenExisting);
+  auto file = wick::storage::PagedFile::open(
+      path, 2, wick::storage::PageFileMode::kOpenExisting);
   EXPECT_TRUE(file);
   return file ? file.value()->size() : 0;
 }
 
 void truncate_paged_file(const std::filesystem::path& path,
                          std::uint64_t size) {
-  auto file = rune::storage::PagedFile::open(
-      path, 2, rune::storage::PageFileMode::kOpenExisting);
+  auto file = wick::storage::PagedFile::open(
+      path, 2, wick::storage::PageFileMode::kOpenExisting);
   ASSERT_TRUE(file);
   ASSERT_TRUE(file.value()->truncate(size));
 }
 
 std::vector<std::byte> read_paged_file(
     const std::filesystem::path& path) {
-  auto file = rune::storage::PagedFile::open(
-      path, 2, rune::storage::PageFileMode::kOpenExisting);
+  auto file = wick::storage::PagedFile::open(
+      path, 2, wick::storage::PageFileMode::kOpenExisting);
   EXPECT_TRUE(file);
   if (!file) {
     return {};
@@ -144,27 +144,27 @@ void copy_directory(const std::filesystem::path& source,
   ASSERT_FALSE(error);
 }
 
-rune::wal::LogRecord read_checkpoint(
+wick::wal::LogRecord read_checkpoint(
     const std::filesystem::path& path) {
   const auto bytes = read_binary_file(path);
-  EXPECT_EQ(bytes.size(), rune::wal::kWalFileHeaderBytes +
-                              rune::wal::kWalRecordHeaderBytes);
-  if (bytes.size() < rune::wal::kWalFileHeaderBytes +
-                         rune::wal::kWalRecordHeaderBytes) {
+  EXPECT_EQ(bytes.size(), wick::wal::kWalFileHeaderBytes +
+                              wick::wal::kWalRecordHeaderBytes);
+  if (bytes.size() < wick::wal::kWalFileHeaderBytes +
+                         wick::wal::kWalRecordHeaderBytes) {
     return {};
   }
   const auto record_bytes =
-      std::span(bytes).subspan(rune::wal::kWalFileHeaderBytes);
-  auto header = rune::wal::decode_log_record_header(
-      record_bytes.first(rune::wal::kWalRecordHeaderBytes));
+      std::span(bytes).subspan(wick::wal::kWalFileHeaderBytes);
+  auto header = wick::wal::decode_log_record_header(
+      record_bytes.first(wick::wal::kWalRecordHeaderBytes));
   EXPECT_TRUE(header);
   if (!header) {
     return {};
   }
-  auto record = rune::wal::decode_log_record(
+  auto record = wick::wal::decode_log_record(
       header.value(),
-      record_bytes.first(rune::wal::kWalRecordHeaderBytes),
-      record_bytes.subspan(rune::wal::kWalRecordHeaderBytes));
+      record_bytes.first(wick::wal::kWalRecordHeaderBytes),
+      record_bytes.subspan(wick::wal::kWalRecordHeaderBytes));
   EXPECT_TRUE(record);
   if (!record) {
     return {};
@@ -178,27 +178,27 @@ struct EncodedWalTransaction {
 };
 
 EncodedWalTransaction encode_wal_transaction(
-    const rune::storage::Mutation& mutation,
-    const rune::CollectionConfig& config, std::uint64_t first_lsn) {
+    const wick::storage::Mutation& mutation,
+    const wick::CollectionConfig& config, std::uint64_t first_lsn) {
   auto primary =
-      rune::storage::encode_mutation_frame(mutation, config);
+      wick::storage::encode_mutation_frame(mutation, config);
   EXPECT_TRUE(primary);
   if (!primary) {
     return {};
   }
   const auto type =
-      mutation.type == rune::storage::MutationType::kInsert
-          ? rune::wal::LogRecordType::kInsert
-          : rune::wal::LogRecordType::kDelete;
-  auto wal_mutation = rune::wal::encode_log_record({
+      mutation.type == wick::storage::MutationType::kInsert
+          ? wick::wal::LogRecordType::kInsert
+          : wick::wal::LogRecordType::kDelete;
+  auto wal_mutation = wick::wal::encode_log_record({
       .type = type,
       .lsn = first_lsn,
       .transaction_id = mutation.sequence,
       .mutation_sequence = mutation.sequence,
       .payload = primary.value(),
   });
-  auto commit = rune::wal::encode_log_record({
-      .type = rune::wal::LogRecordType::kCommit,
+  auto commit = wick::wal::encode_log_record({
+      .type = wick::wal::LogRecordType::kCommit,
       .lsn = first_lsn + 1U,
       .transaction_id = mutation.sequence,
       .mutation_sequence = mutation.sequence,
@@ -216,13 +216,13 @@ EncodedWalTransaction encode_wal_transaction(
 }
 
 TEST_F(StorageEngineTest, PersistsAndReloadsCollectionMutations) {
-  auto opened = rune::storage::StorageEngine::open(data_directory_);
+  auto opened = wick::storage::StorageEngine::open(data_directory_);
   ASSERT_TRUE(opened);
   EXPECT_TRUE(opened.value()->previous_shutdown_was_clean());
   ASSERT_TRUE(opened.value()->create_collection(config()));
   ASSERT_TRUE(opened.value()->append_insert("documents", "first",
                                             std::vector<float>{1.0F, 0.0F, 0.0F},
-                                            rune::Metadata{
+                                            wick::Metadata{
                                                 {"field", std::string("biology")},
                                                 {"year", std::int64_t{2026}},
                                             }));
@@ -232,7 +232,7 @@ TEST_F(StorageEngineTest, PersistsAndReloadsCollectionMutations) {
   ASSERT_TRUE(opened.value()->close());
   EXPECT_TRUE(std::filesystem::exists(data_directory_ / ".clean-shutdown"));
 
-  auto reopened = rune::storage::StorageEngine::open(data_directory_);
+  auto reopened = wick::storage::StorageEngine::open(data_directory_);
   ASSERT_TRUE(reopened);
   EXPECT_TRUE(reopened.value()->previous_shutdown_was_clean());
   const auto loaded = reopened.value()->take_loaded_collections();
@@ -247,7 +247,7 @@ TEST_F(StorageEngineTest, PersistsAndReloadsCollectionMutations) {
             "biology");
   EXPECT_EQ(loaded[0].mutations[1].external_id, "second");
   EXPECT_EQ(loaded[0].mutations[1].sequence, 2U);
-  EXPECT_EQ(loaded[0].mutations[2].type, rune::storage::MutationType::kDelete);
+  EXPECT_EQ(loaded[0].mutations[2].type, wick::storage::MutationType::kDelete);
   EXPECT_EQ(loaded[0].mutations[2].sequence, 3U);
   EXPECT_FALSE(std::filesystem::exists(data_directory_ / ".clean-shutdown"));
 }
@@ -255,7 +255,7 @@ TEST_F(StorageEngineTest, PersistsAndReloadsCollectionMutations) {
 TEST_F(StorageEngineTest, PersistsHnswConfiguration) {
   auto hnsw = config();
   hnsw.index = {
-      .type = rune::index::IndexType::kHnsw,
+      .type = wick::index::IndexType::kHnsw,
       .hnsw =
           {
               .m = 12,
@@ -264,12 +264,12 @@ TEST_F(StorageEngineTest, PersistsHnswConfiguration) {
               .seed = 9'001,
           },
   };
-  auto opened = rune::storage::StorageEngine::open(data_directory_);
+  auto opened = wick::storage::StorageEngine::open(data_directory_);
   ASSERT_TRUE(opened);
   ASSERT_TRUE(opened.value()->create_collection(hnsw));
   ASSERT_TRUE(opened.value()->close());
 
-  auto reopened = rune::storage::StorageEngine::open(data_directory_);
+  auto reopened = wick::storage::StorageEngine::open(data_directory_);
   ASSERT_TRUE(reopened);
   const auto loaded = reopened.value()->take_loaded_collections();
 
@@ -278,29 +278,29 @@ TEST_F(StorageEngineTest, PersistsHnswConfiguration) {
 }
 
 TEST_F(StorageEngineTest, CreatesAndCheckpointsWalFiles) {
-  auto opened = rune::storage::StorageEngine::open(data_directory_);
+  auto opened = wick::storage::StorageEngine::open(data_directory_);
   ASSERT_TRUE(opened);
   ASSERT_TRUE(opened.value()->create_collection(config()));
   const auto initial = read_checkpoint(wal_path());
-  EXPECT_EQ(initial.type, rune::wal::LogRecordType::kCheckpoint);
+  EXPECT_EQ(initial.type, wick::wal::LogRecordType::kCheckpoint);
   EXPECT_EQ(initial.lsn, 1U);
   EXPECT_EQ(initial.mutation_sequence, 0U);
 
   ASSERT_TRUE(opened.value()->append_insert(
       "documents", "first", std::vector<float>{1.0F, 0.0F, 0.0F}));
   EXPECT_GT(std::filesystem::file_size(wal_path()),
-            rune::wal::kWalFileHeaderBytes +
-                rune::wal::kWalRecordHeaderBytes);
+            wick::wal::kWalFileHeaderBytes +
+                wick::wal::kWalRecordHeaderBytes);
   ASSERT_TRUE(opened.value()->flush());
 
   const auto flushed = read_checkpoint(wal_path());
-  EXPECT_EQ(flushed.type, rune::wal::LogRecordType::kCheckpoint);
+  EXPECT_EQ(flushed.type, wick::wal::LogRecordType::kCheckpoint);
   EXPECT_EQ(flushed.lsn, 4U);
   EXPECT_EQ(flushed.mutation_sequence, 1U);
 }
 
 TEST_F(StorageEngineTest, MigratesACollectionWithoutWal) {
-  auto opened = rune::storage::StorageEngine::open(data_directory_);
+  auto opened = wick::storage::StorageEngine::open(data_directory_);
   ASSERT_TRUE(opened);
   ASSERT_TRUE(opened.value()->create_collection(config()));
   ASSERT_TRUE(opened.value()->append_insert(
@@ -308,7 +308,7 @@ TEST_F(StorageEngineTest, MigratesACollectionWithoutWal) {
   ASSERT_TRUE(opened.value()->close());
   ASSERT_TRUE(std::filesystem::remove(wal_path()));
 
-  auto migrated = rune::storage::StorageEngine::open(data_directory_);
+  auto migrated = wick::storage::StorageEngine::open(data_directory_);
 
   ASSERT_TRUE(migrated);
   const auto loaded = migrated.value()->take_loaded_collections();
@@ -321,7 +321,7 @@ TEST_F(StorageEngineTest, MigratesACollectionWithoutWal) {
 }
 
 TEST_F(StorageEngineTest, MigratesLegacyRecordStreamToPages) {
-  auto opened = rune::storage::StorageEngine::open(data_directory_);
+  auto opened = wick::storage::StorageEngine::open(data_directory_);
   ASSERT_TRUE(opened);
   ASSERT_TRUE(opened.value()->create_collection(config()));
   ASSERT_TRUE(opened.value()->append_insert(
@@ -335,7 +335,7 @@ TEST_F(StorageEngineTest, MigratesLegacyRecordStreamToPages) {
   ASSERT_EQ(std::filesystem::file_size(records_path()),
             logical_records.size());
 
-  auto migrated = rune::storage::StorageEngine::open(data_directory_);
+  auto migrated = wick::storage::StorageEngine::open(data_directory_);
 
   ASSERT_TRUE(migrated);
   const auto loaded = migrated.value()->take_loaded_collections();
@@ -343,27 +343,27 @@ TEST_F(StorageEngineTest, MigratesLegacyRecordStreamToPages) {
   ASSERT_EQ(loaded[0].mutations.size(), 1U);
   EXPECT_EQ(loaded[0].mutations[0].external_id, "legacy-file");
   const auto physical = read_binary_file(records_path());
-  ASSERT_GE(physical.size(), rune::storage::kPageMagic.size());
+  ASSERT_GE(physical.size(), wick::storage::kPageMagic.size());
   EXPECT_TRUE(std::ranges::equal(
-      std::span(physical).first(rune::storage::kPageMagic.size()),
-      rune::storage::kPageMagic));
+      std::span(physical).first(wick::storage::kPageMagic.size()),
+      wick::storage::kPageMagic));
 }
 
 TEST_F(StorageEngineTest, PersistsMutationAcrossPageBoundaries) {
   auto wide = config();
   wide.dimensions = 5'000;
   std::vector<float> vector(wide.dimensions, 1.0F);
-  auto opened = rune::storage::StorageEngine::open(data_directory_);
+  auto opened = wick::storage::StorageEngine::open(data_directory_);
   ASSERT_TRUE(opened);
   ASSERT_TRUE(opened.value()->create_collection(wide));
   ASSERT_TRUE(opened.value()->append_insert(
       "documents", "wide", vector,
-      rune::Metadata{{"source", std::string("multi-page")}}));
+      wick::Metadata{{"source", std::string("multi-page")}}));
   ASSERT_TRUE(opened.value()->close());
   EXPECT_GE(std::filesystem::file_size(records_path()),
-            2U * rune::storage::kPageSize);
+            2U * wick::storage::kPageSize);
 
-  auto reopened = rune::storage::StorageEngine::open(data_directory_);
+  auto reopened = wick::storage::StorageEngine::open(data_directory_);
 
   ASSERT_TRUE(reopened);
   const auto loaded = reopened.value()->take_loaded_collections();
@@ -376,7 +376,7 @@ TEST_F(StorageEngineTest, PersistsMutationAcrossPageBoundaries) {
 }
 
 TEST_F(StorageEngineTest, ExposesPerCollectionRecordCacheMetrics) {
-  auto opened = rune::storage::StorageEngine::open(data_directory_);
+  auto opened = wick::storage::StorageEngine::open(data_directory_);
   ASSERT_TRUE(opened);
   ASSERT_TRUE(opened.value()->create_collection(config()));
   ASSERT_TRUE(opened.value()->append_insert(
@@ -393,11 +393,11 @@ TEST_F(StorageEngineTest, ExposesPerCollectionRecordCacheMetrics) {
   EXPECT_LE(metrics.value().hit_rate(), 1.0);
   ASSERT_FALSE(missing);
   EXPECT_EQ(missing.error().code,
-            rune::ErrorCode::kCollectionNotFound);
+            wick::ErrorCode::kCollectionNotFound);
 }
 
 TEST_F(StorageEngineTest, EstimatesCompactedPrimaryStorageExactly) {
-  auto opened = rune::storage::StorageEngine::open(data_directory_);
+  auto opened = wick::storage::StorageEngine::open(data_directory_);
   ASSERT_TRUE(opened);
   ASSERT_TRUE(opened.value()->create_collection(config()));
   const std::string payload(4'000, 'x');
@@ -406,15 +406,15 @@ TEST_F(StorageEngineTest, EstimatesCompactedPrimaryStorageExactly) {
     ASSERT_TRUE(opened.value()->append_insert(
         "documents", "record-" + std::to_string(index),
         std::vector<float>{1.0F, 0.0F, 0.0F},
-        rune::Metadata{{"payload", payload}}, created_at));
+        wick::Metadata{{"payload", payload}}, created_at));
   }
   for (std::size_t index = 0; index < 9; ++index) {
     ASSERT_TRUE(opened.value()->append_delete(
         "documents", "record-" + std::to_string(index)));
   }
-  const std::vector<rune::Record> active{
+  const std::vector<wick::Record> active{
       {
-          .internal_id = rune::InternalId{9},
+          .internal_id = wick::InternalId{9},
           .external_id = "record-9",
           .vector = {1.0F, 0.0F, 0.0F},
           .metadata = {{"payload", payload}},
@@ -434,13 +434,13 @@ TEST_F(StorageEngineTest, EstimatesCompactedPrimaryStorageExactly) {
             stats.value().primary_physical_bytes -
                 stats.value().compacted_physical_bytes);
   EXPECT_EQ(stats.value().compacted_physical_bytes,
-            rune::storage::kPageSize);
+            wick::storage::kPageSize);
 }
 
 TEST_F(StorageEngineTest, CompactsRecordsWalAndHnswSnapshotAtomically) {
   auto hnsw = config();
   hnsw.index = {
-      .type = rune::index::IndexType::kHnsw,
+      .type = wick::index::IndexType::kHnsw,
       .hnsw =
           {
               .m = 4,
@@ -449,7 +449,7 @@ TEST_F(StorageEngineTest, CompactsRecordsWalAndHnswSnapshotAtomically) {
               .seed = 90210,
           },
   };
-  auto opened = rune::storage::StorageEngine::open(data_directory_);
+  auto opened = wick::storage::StorageEngine::open(data_directory_);
   ASSERT_TRUE(opened);
   ASSERT_TRUE(opened.value()->create_collection(hnsw));
   const std::string payload(4'000, 'x');
@@ -459,17 +459,17 @@ TEST_F(StorageEngineTest, CompactsRecordsWalAndHnswSnapshotAtomically) {
     ASSERT_TRUE(opened.value()->append_insert(
         "documents", "record-" + std::to_string(index),
         std::vector<float>{1.0F, static_cast<float>(index), 0.0F},
-        rune::Metadata{{"payload", payload}}, created_at));
+        wick::Metadata{{"payload", payload}}, created_at));
   }
   for (std::size_t index = 0; index < 9; ++index) {
     ASSERT_TRUE(opened.value()->append_delete(
         "documents", "record-" + std::to_string(index)));
   }
-  auto rebuilt = rune::Collection::create(hnsw);
+  auto rebuilt = wick::Collection::create(hnsw);
   ASSERT_TRUE(rebuilt);
   ASSERT_TRUE(rebuilt.value().insert(
       "record-9", std::vector<float>{1.0F, 9.0F, 0.0F},
-      rune::Metadata{{"payload", payload}}, created_at));
+      wick::Metadata{{"payload", payload}}, created_at));
   const auto active = rebuilt.value().active_records();
 
   auto compacted = opened.value()->compact_collection(
@@ -479,13 +479,13 @@ TEST_F(StorageEngineTest, CompactsRecordsWalAndHnswSnapshotAtomically) {
   EXPECT_GT(compacted.value().primary_bytes_before,
             compacted.value().primary_bytes_after);
   EXPECT_EQ(compacted.value().primary_bytes_after,
-            rune::storage::kPageSize);
+            wick::storage::kPageSize);
   EXPECT_EQ(compacted.value().primary_bytes_reclaimed,
             compacted.value().primary_bytes_before -
                 compacted.value().primary_bytes_after);
   EXPECT_TRUE(std::filesystem::exists(
       data_directory_ / "documents" /
-      std::string(rune::storage::kIndexSnapshotFilename)));
+      std::string(wick::storage::kIndexSnapshotFilename)));
   const auto checkpoint = read_checkpoint(wal_path());
   EXPECT_EQ(checkpoint.mutation_sequence, 1U);
   ASSERT_TRUE(opened.value()->append_insert(
@@ -494,7 +494,7 @@ TEST_F(StorageEngineTest, CompactsRecordsWalAndHnswSnapshotAtomically) {
   ASSERT_TRUE(opened.value()->close());
   opened.value().reset();
 
-  auto reopened = rune::storage::StorageEngine::open(data_directory_);
+  auto reopened = wick::storage::StorageEngine::open(data_directory_);
   ASSERT_TRUE(reopened);
   const auto loaded = reopened.value()->take_loaded_collections();
   ASSERT_EQ(loaded.size(), 1U);
@@ -506,13 +506,13 @@ TEST_F(StorageEngineTest, CompactsRecordsWalAndHnswSnapshotAtomically) {
 }
 
 TEST_F(StorageEngineTest, RedoesCommittedInsertAndRemainsIdempotent) {
-  auto opened = rune::storage::StorageEngine::open(data_directory_);
+  auto opened = wick::storage::StorageEngine::open(data_directory_);
   ASSERT_TRUE(opened);
   ASSERT_TRUE(opened.value()->create_collection(config()));
   ASSERT_TRUE(opened.value()->close());
   const auto checkpoint = read_checkpoint(wal_path());
-  const rune::storage::Mutation mutation{
-      .type = rune::storage::MutationType::kInsert,
+  const wick::storage::Mutation mutation{
+      .type = wick::storage::MutationType::kInsert,
       .external_id = "recovered",
       .vector = {1.0F, 0.0F, 0.0F},
       .sequence = 1,
@@ -527,7 +527,7 @@ TEST_F(StorageEngineTest, RedoesCommittedInsertAndRemainsIdempotent) {
   ASSERT_TRUE(
       std::filesystem::remove(data_directory_ / ".clean-shutdown"));
 
-  auto recovered = rune::storage::StorageEngine::open(data_directory_);
+  auto recovered = wick::storage::StorageEngine::open(data_directory_);
   ASSERT_TRUE(recovered);
   EXPECT_FALSE(recovered.value()->previous_shutdown_was_clean());
   const auto loaded = recovered.value()->take_loaded_collections();
@@ -539,7 +539,7 @@ TEST_F(StorageEngineTest, RedoesCommittedInsertAndRemainsIdempotent) {
   ASSERT_TRUE(recovered.value()->close());
   recovered.value().reset();
 
-  auto repeated = rune::storage::StorageEngine::open(data_directory_);
+  auto repeated = wick::storage::StorageEngine::open(data_directory_);
   ASSERT_TRUE(repeated);
   ASSERT_EQ(repeated.value()
                 ->take_loaded_collections()
@@ -551,13 +551,13 @@ TEST_F(StorageEngineTest, RedoesCommittedInsertAndRemainsIdempotent) {
 }
 
 TEST_F(StorageEngineTest, SkipsCommittedMutationAlreadyInPrimary) {
-  auto opened = rune::storage::StorageEngine::open(data_directory_);
+  auto opened = wick::storage::StorageEngine::open(data_directory_);
   ASSERT_TRUE(opened);
   ASSERT_TRUE(opened.value()->create_collection(config()));
   ASSERT_TRUE(opened.value()->close());
   const auto checkpoint = read_checkpoint(wal_path());
-  const rune::storage::Mutation mutation{
-      .type = rune::storage::MutationType::kInsert,
+  const wick::storage::Mutation mutation{
+      .type = wick::storage::MutationType::kInsert,
       .external_id = "already-applied",
       .vector = {1.0F, 0.0F, 0.0F},
       .sequence = 1,
@@ -568,12 +568,12 @@ TEST_F(StorageEngineTest, SkipsCommittedMutationAlreadyInPrimary) {
   append_binary_file(wal_path(), transaction.mutation);
   append_binary_file(wal_path(), transaction.commit);
   auto primary =
-      rune::storage::encode_mutation_frame(mutation, config());
+      wick::storage::encode_mutation_frame(mutation, config());
   ASSERT_TRUE(primary);
   append_paged_file(records_path(), primary.value());
   const auto primary_size = paged_file_size(records_path());
 
-  auto recovered = rune::storage::StorageEngine::open(data_directory_);
+  auto recovered = wick::storage::StorageEngine::open(data_directory_);
 
   ASSERT_TRUE(recovered);
   ASSERT_EQ(recovered.value()
@@ -585,20 +585,20 @@ TEST_F(StorageEngineTest, SkipsCommittedMutationAlreadyInPrimary) {
 }
 
 TEST_F(StorageEngineTest, RejectsPrimaryMutationThatDiffersFromWal) {
-  auto opened = rune::storage::StorageEngine::open(data_directory_);
+  auto opened = wick::storage::StorageEngine::open(data_directory_);
   ASSERT_TRUE(opened);
   ASSERT_TRUE(opened.value()->create_collection(config()));
   ASSERT_TRUE(opened.value()->close());
   const auto checkpoint = read_checkpoint(wal_path());
-  const rune::storage::Mutation logged{
-      .type = rune::storage::MutationType::kInsert,
+  const wick::storage::Mutation logged{
+      .type = wick::storage::MutationType::kInsert,
       .external_id = "logged",
       .vector = {1.0F, 0.0F, 0.0F},
       .sequence = 1,
       .metadata = {},
   };
-  const rune::storage::Mutation primary_mutation{
-      .type = rune::storage::MutationType::kInsert,
+  const wick::storage::Mutation primary_mutation{
+      .type = wick::storage::MutationType::kInsert,
       .external_id = "different",
       .vector = {0.0F, 1.0F, 0.0F},
       .sequence = 1,
@@ -609,27 +609,27 @@ TEST_F(StorageEngineTest, RejectsPrimaryMutationThatDiffersFromWal) {
   append_binary_file(wal_path(), transaction.mutation);
   append_binary_file(wal_path(), transaction.commit);
   auto primary =
-      rune::storage::encode_mutation_frame(primary_mutation, config());
+      wick::storage::encode_mutation_frame(primary_mutation, config());
   ASSERT_TRUE(primary);
   append_paged_file(records_path(), primary.value());
 
   const auto recovered =
-      rune::storage::StorageEngine::open(data_directory_);
+      wick::storage::StorageEngine::open(data_directory_);
 
   ASSERT_FALSE(recovered);
   EXPECT_EQ(recovered.error().code,
-            rune::ErrorCode::kCorruptionDetected);
+            wick::ErrorCode::kCorruptionDetected);
 }
 
 TEST_F(StorageEngineTest, IgnoresAndRemovesUncommittedMutation) {
-  auto opened = rune::storage::StorageEngine::open(data_directory_);
+  auto opened = wick::storage::StorageEngine::open(data_directory_);
   ASSERT_TRUE(opened);
   ASSERT_TRUE(opened.value()->create_collection(config()));
   ASSERT_TRUE(opened.value()->close());
   const auto checkpoint_size = std::filesystem::file_size(wal_path());
   const auto checkpoint = read_checkpoint(wal_path());
-  const rune::storage::Mutation mutation{
-      .type = rune::storage::MutationType::kInsert,
+  const wick::storage::Mutation mutation{
+      .type = wick::storage::MutationType::kInsert,
       .external_id = "uncommitted",
       .vector = {1.0F, 0.0F, 0.0F},
       .sequence = 1,
@@ -639,7 +639,7 @@ TEST_F(StorageEngineTest, IgnoresAndRemovesUncommittedMutation) {
       encode_wal_transaction(mutation, config(), checkpoint.lsn + 1U);
   append_binary_file(wal_path(), transaction.mutation);
 
-  auto recovered = rune::storage::StorageEngine::open(data_directory_);
+  auto recovered = wick::storage::StorageEngine::open(data_directory_);
 
   ASSERT_TRUE(recovered);
   EXPECT_TRUE(recovered.value()
@@ -648,11 +648,11 @@ TEST_F(StorageEngineTest, IgnoresAndRemovesUncommittedMutation) {
                   .mutations.empty());
   EXPECT_EQ(std::filesystem::file_size(wal_path()), checkpoint_size);
   EXPECT_EQ(paged_file_size(records_path()),
-            rune::storage::kRecordsFileHeaderBytes);
+            wick::storage::kRecordsFileHeaderBytes);
 }
 
 TEST_F(StorageEngineTest, RedoesCommittedDelete) {
-  auto opened = rune::storage::StorageEngine::open(data_directory_);
+  auto opened = wick::storage::StorageEngine::open(data_directory_);
   ASSERT_TRUE(opened);
   ASSERT_TRUE(opened.value()->create_collection(config()));
   ASSERT_TRUE(opened.value()->append_insert(
@@ -660,8 +660,8 @@ TEST_F(StorageEngineTest, RedoesCommittedDelete) {
       std::vector<float>{1.0F, 0.0F, 0.0F}));
   ASSERT_TRUE(opened.value()->close());
   const auto checkpoint = read_checkpoint(wal_path());
-  const rune::storage::Mutation mutation{
-      .type = rune::storage::MutationType::kDelete,
+  const wick::storage::Mutation mutation{
+      .type = wick::storage::MutationType::kDelete,
       .external_id = "deleted-after-crash",
       .vector = {},
       .sequence = 2,
@@ -672,26 +672,26 @@ TEST_F(StorageEngineTest, RedoesCommittedDelete) {
   append_binary_file(wal_path(), transaction.mutation);
   append_binary_file(wal_path(), transaction.commit);
 
-  auto recovered = rune::storage::StorageEngine::open(data_directory_);
+  auto recovered = wick::storage::StorageEngine::open(data_directory_);
 
   ASSERT_TRUE(recovered);
   const auto loaded = recovered.value()->take_loaded_collections();
   ASSERT_EQ(loaded.at(0).mutations.size(), 2U);
   EXPECT_EQ(loaded[0].mutations[1].type,
-            rune::storage::MutationType::kDelete);
+            wick::storage::MutationType::kDelete);
   EXPECT_EQ(loaded[0].mutations[1].external_id,
             "deleted-after-crash");
 }
 
 TEST_F(StorageEngineTest, TruncatesIncompleteWalTailAndPendingMutation) {
-  auto opened = rune::storage::StorageEngine::open(data_directory_);
+  auto opened = wick::storage::StorageEngine::open(data_directory_);
   ASSERT_TRUE(opened);
   ASSERT_TRUE(opened.value()->create_collection(config()));
   ASSERT_TRUE(opened.value()->close());
   const auto checkpoint_size = std::filesystem::file_size(wal_path());
   const auto checkpoint = read_checkpoint(wal_path());
-  const rune::storage::Mutation mutation{
-      .type = rune::storage::MutationType::kInsert,
+  const wick::storage::Mutation mutation{
+      .type = wick::storage::MutationType::kInsert,
       .external_id = "torn",
       .vector = {1.0F, 0.0F, 0.0F},
       .sequence = 1,
@@ -703,9 +703,9 @@ TEST_F(StorageEngineTest, TruncatesIncompleteWalTailAndPendingMutation) {
   append_binary_file(
       wal_path(),
       std::span(transaction.commit).first(
-          rune::wal::kWalRecordHeaderBytes - 1U));
+          wick::wal::kWalRecordHeaderBytes - 1U));
 
-  auto recovered = rune::storage::StorageEngine::open(data_directory_);
+  auto recovered = wick::storage::StorageEngine::open(data_directory_);
 
   ASSERT_TRUE(recovered);
   EXPECT_TRUE(recovered.value()
@@ -716,14 +716,14 @@ TEST_F(StorageEngineTest, TruncatesIncompleteWalTailAndPendingMutation) {
 }
 
 TEST_F(StorageEngineTest, TruncatesIncompleteWalMutationPayload) {
-  auto opened = rune::storage::StorageEngine::open(data_directory_);
+  auto opened = wick::storage::StorageEngine::open(data_directory_);
   ASSERT_TRUE(opened);
   ASSERT_TRUE(opened.value()->create_collection(config()));
   ASSERT_TRUE(opened.value()->close());
   const auto checkpoint_size = std::filesystem::file_size(wal_path());
   const auto checkpoint = read_checkpoint(wal_path());
-  const rune::storage::Mutation mutation{
-      .type = rune::storage::MutationType::kInsert,
+  const wick::storage::Mutation mutation{
+      .type = wick::storage::MutationType::kInsert,
       .external_id = "torn-payload",
       .vector = {1.0F, 0.0F, 0.0F},
       .sequence = 1,
@@ -735,7 +735,7 @@ TEST_F(StorageEngineTest, TruncatesIncompleteWalMutationPayload) {
       wal_path(), std::span(transaction.mutation).first(
                       transaction.mutation.size() - 1U));
 
-  auto recovered = rune::storage::StorageEngine::open(data_directory_);
+  auto recovered = wick::storage::StorageEngine::open(data_directory_);
 
   ASSERT_TRUE(recovered);
   EXPECT_TRUE(recovered.value()
@@ -746,13 +746,13 @@ TEST_F(StorageEngineTest, TruncatesIncompleteWalMutationPayload) {
 }
 
 TEST_F(StorageEngineTest, RejectsCompleteWalChecksumCorruption) {
-  auto opened = rune::storage::StorageEngine::open(data_directory_);
+  auto opened = wick::storage::StorageEngine::open(data_directory_);
   ASSERT_TRUE(opened);
   ASSERT_TRUE(opened.value()->create_collection(config()));
   ASSERT_TRUE(opened.value()->close());
   const auto checkpoint = read_checkpoint(wal_path());
-  const rune::storage::Mutation mutation{
-      .type = rune::storage::MutationType::kInsert,
+  const wick::storage::Mutation mutation{
+      .type = wick::storage::MutationType::kInsert,
       .external_id = "corrupt",
       .vector = {1.0F, 0.0F, 0.0F},
       .sequence = 1,
@@ -764,21 +764,21 @@ TEST_F(StorageEngineTest, RejectsCompleteWalChecksumCorruption) {
   append_binary_file(wal_path(), transaction.mutation);
 
   const auto recovered =
-      rune::storage::StorageEngine::open(data_directory_);
+      wick::storage::StorageEngine::open(data_directory_);
 
   ASSERT_FALSE(recovered);
   EXPECT_EQ(recovered.error().code,
-            rune::ErrorCode::kCorruptionDetected);
+            wick::ErrorCode::kCorruptionDetected);
 }
 
 TEST_F(StorageEngineTest, RejectsNoncontiguousWalLsn) {
-  auto opened = rune::storage::StorageEngine::open(data_directory_);
+  auto opened = wick::storage::StorageEngine::open(data_directory_);
   ASSERT_TRUE(opened);
   ASSERT_TRUE(opened.value()->create_collection(config()));
   ASSERT_TRUE(opened.value()->close());
   const auto checkpoint = read_checkpoint(wal_path());
-  const rune::storage::Mutation mutation{
-      .type = rune::storage::MutationType::kInsert,
+  const wick::storage::Mutation mutation{
+      .type = wick::storage::MutationType::kInsert,
       .external_id = "gap",
       .vector = {1.0F, 0.0F, 0.0F},
       .sequence = 1,
@@ -789,15 +789,15 @@ TEST_F(StorageEngineTest, RejectsNoncontiguousWalLsn) {
   append_binary_file(wal_path(), transaction.mutation);
 
   const auto recovered =
-      rune::storage::StorageEngine::open(data_directory_);
+      wick::storage::StorageEngine::open(data_directory_);
 
   ASSERT_FALSE(recovered);
   EXPECT_EQ(recovered.error().code,
-            rune::ErrorCode::kCorruptionDetected);
+            wick::ErrorCode::kCorruptionDetected);
 }
 
 TEST_F(StorageEngineTest, TruncatesAnIncompleteFinalFrame) {
-  auto opened = rune::storage::StorageEngine::open(data_directory_);
+  auto opened = wick::storage::StorageEngine::open(data_directory_);
   ASSERT_TRUE(opened);
   ASSERT_TRUE(opened.value()->create_collection(config()));
   ASSERT_TRUE(opened.value()->append_insert("documents", "first",
@@ -808,14 +808,14 @@ TEST_F(StorageEngineTest, TruncatesAnIncompleteFinalFrame) {
       std::byte{'R'}, std::byte{'E'}, std::byte{'C'}};
   append_paged_file(records_path(), incomplete_header);
 
-  auto reopened = rune::storage::StorageEngine::open(data_directory_);
+  auto reopened = wick::storage::StorageEngine::open(data_directory_);
   ASSERT_TRUE(reopened);
   ASSERT_EQ(reopened.value()->take_loaded_collections().at(0).mutations.size(), 1U);
   EXPECT_EQ(paged_file_size(records_path()), valid_size);
 }
 
 TEST_F(StorageEngineTest, RejectsChecksumCorruptionInACompleteFrame) {
-  auto opened = rune::storage::StorageEngine::open(data_directory_);
+  auto opened = wick::storage::StorageEngine::open(data_directory_);
   ASSERT_TRUE(opened);
   ASSERT_TRUE(opened.value()->create_collection(config()));
   ASSERT_TRUE(opened.value()->append_insert("documents", "first",
@@ -835,14 +835,14 @@ TEST_F(StorageEngineTest, RejectsChecksumCorruptionInACompleteFrame) {
     ASSERT_TRUE(records);
   }
 
-  const auto reopened = rune::storage::StorageEngine::open(data_directory_);
+  const auto reopened = wick::storage::StorageEngine::open(data_directory_);
 
   ASSERT_FALSE(reopened);
-  EXPECT_EQ(reopened.error().code, rune::ErrorCode::kCorruptionDetected);
+  EXPECT_EQ(reopened.error().code, wick::ErrorCode::kCorruptionDetected);
 }
 
 TEST_F(StorageEngineTest, RejectsMalformedRecordsHeader) {
-  auto opened = rune::storage::StorageEngine::open(data_directory_);
+  auto opened = wick::storage::StorageEngine::open(data_directory_);
   ASSERT_TRUE(opened);
   ASSERT_TRUE(opened.value()->create_collection(config()));
   ASSERT_TRUE(opened.value()->close());
@@ -854,14 +854,14 @@ TEST_F(StorageEngineTest, RejectsMalformedRecordsHeader) {
     ASSERT_TRUE(records);
   }
 
-  const auto reopened = rune::storage::StorageEngine::open(data_directory_);
+  const auto reopened = wick::storage::StorageEngine::open(data_directory_);
 
   ASSERT_FALSE(reopened);
-  EXPECT_EQ(reopened.error().code, rune::ErrorCode::kCorruptionDetected);
+  EXPECT_EQ(reopened.error().code, wick::ErrorCode::kCorruptionDetected);
 }
 
 TEST_F(StorageEngineTest, RejectsMalformedMutationFrameHeader) {
-  auto opened = rune::storage::StorageEngine::open(data_directory_);
+  auto opened = wick::storage::StorageEngine::open(data_directory_);
   ASSERT_TRUE(opened);
   ASSERT_TRUE(opened.value()->create_collection(config()));
   ASSERT_TRUE(opened.value()->append_insert("documents", "first",
@@ -871,38 +871,38 @@ TEST_F(StorageEngineTest, RejectsMalformedMutationFrameHeader) {
   {
     std::fstream records(records_path(), std::ios::binary | std::ios::in | std::ios::out);
     ASSERT_TRUE(records);
-    records.seekp(static_cast<std::streamoff>(rune::storage::kRecordsFileHeaderBytes));
+    records.seekp(static_cast<std::streamoff>(wick::storage::kRecordsFileHeaderBytes));
     records.put('X');
     ASSERT_TRUE(records);
   }
 
-  const auto reopened = rune::storage::StorageEngine::open(data_directory_);
+  const auto reopened = wick::storage::StorageEngine::open(data_directory_);
 
   ASSERT_FALSE(reopened);
-  EXPECT_EQ(reopened.error().code, rune::ErrorCode::kCorruptionDetected);
+  EXPECT_EQ(reopened.error().code, wick::ErrorCode::kCorruptionDetected);
 }
 
 TEST_F(StorageEngineTest, RejectsPrimaryTruncationCoveredByCheckpoint) {
-  auto opened = rune::storage::StorageEngine::open(data_directory_);
+  auto opened = wick::storage::StorageEngine::open(data_directory_);
   ASSERT_TRUE(opened);
   ASSERT_TRUE(opened.value()->create_collection(config()));
   ASSERT_TRUE(opened.value()->append_insert("documents", "first",
                                             std::vector<float>{1.0F, 0.0F, 0.0F}));
   ASSERT_TRUE(opened.value()->close());
   const auto complete_size = paged_file_size(records_path());
-  ASSERT_GT(complete_size, rune::storage::kRecordsFileHeaderBytes);
+  ASSERT_GT(complete_size, wick::storage::kRecordsFileHeaderBytes);
   truncate_paged_file(records_path(), complete_size - 1U);
 
-  auto reopened = rune::storage::StorageEngine::open(data_directory_);
+  auto reopened = wick::storage::StorageEngine::open(data_directory_);
 
   ASSERT_FALSE(reopened);
-  EXPECT_EQ(reopened.error().code, rune::ErrorCode::kCorruptionDetected);
+  EXPECT_EQ(reopened.error().code, wick::ErrorCode::kCorruptionDetected);
   EXPECT_EQ(paged_file_size(records_path()),
-            rune::storage::kRecordsFileHeaderBytes);
+            wick::storage::kRecordsFileHeaderBytes);
 }
 
 TEST_F(StorageEngineTest, RejectsMalformedManifest) {
-  auto opened = rune::storage::StorageEngine::open(data_directory_);
+  auto opened = wick::storage::StorageEngine::open(data_directory_);
   ASSERT_TRUE(opened);
   ASSERT_TRUE(opened.value()->create_collection(config()));
   ASSERT_TRUE(opened.value()->close());
@@ -914,28 +914,28 @@ TEST_F(StorageEngineTest, RejectsMalformedManifest) {
     ASSERT_TRUE(manifest);
   }
 
-  const auto reopened = rune::storage::StorageEngine::open(data_directory_);
+  const auto reopened = wick::storage::StorageEngine::open(data_directory_);
 
   ASSERT_FALSE(reopened);
-  EXPECT_EQ(reopened.error().code, rune::ErrorCode::kCorruptionDetected);
+  EXPECT_EQ(reopened.error().code, wick::ErrorCode::kCorruptionDetected);
 }
 
 TEST_F(StorageEngineTest, DeletesCollectionStorageDurably) {
-  auto opened = rune::storage::StorageEngine::open(data_directory_);
+  auto opened = wick::storage::StorageEngine::open(data_directory_);
   ASSERT_TRUE(opened);
   ASSERT_TRUE(opened.value()->create_collection(config()));
   ASSERT_TRUE(opened.value()->delete_collection("documents"));
   EXPECT_FALSE(std::filesystem::exists(data_directory_ / "documents"));
   ASSERT_TRUE(opened.value()->close());
 
-  auto reopened = rune::storage::StorageEngine::open(data_directory_);
+  auto reopened = wick::storage::StorageEngine::open(data_directory_);
 
   ASSERT_TRUE(reopened);
   EXPECT_TRUE(reopened.value()->take_loaded_collections().empty());
 }
 
 TEST_F(StorageEngineTest, RemovesIncompleteCompactionBuildAtStartup) {
-  auto opened = rune::storage::StorageEngine::open(data_directory_);
+  auto opened = wick::storage::StorageEngine::open(data_directory_);
   ASSERT_TRUE(opened);
   ASSERT_TRUE(opened.value()->create_collection(config()));
   ASSERT_TRUE(opened.value()->append_insert(
@@ -945,13 +945,13 @@ TEST_F(StorageEngineTest, RemovesIncompleteCompactionBuildAtStartup) {
   opened.value().reset();
   const auto building =
       data_directory_ /
-      (std::string(rune::storage::kCompactionBuildingPrefix) +
+      (std::string(wick::storage::kCompactionBuildingPrefix) +
        "documents");
   copy_directory(data_directory_ / "documents", building);
   ASSERT_TRUE(std::filesystem::remove(building / "records.dat"));
 
   auto recovered =
-      rune::storage::StorageEngine::open(data_directory_);
+      wick::storage::StorageEngine::open(data_directory_);
 
   ASSERT_TRUE(recovered);
   ASSERT_FALSE(std::filesystem::exists(building));
@@ -962,7 +962,7 @@ TEST_F(StorageEngineTest, RemovesIncompleteCompactionBuildAtStartup) {
 }
 
 TEST_F(StorageEngineTest, RestoresCompactionBackupAtStartup) {
-  auto opened = rune::storage::StorageEngine::open(data_directory_);
+  auto opened = wick::storage::StorageEngine::open(data_directory_);
   ASSERT_TRUE(opened);
   ASSERT_TRUE(opened.value()->create_collection(config()));
   ASSERT_TRUE(opened.value()->append_insert(
@@ -972,12 +972,12 @@ TEST_F(StorageEngineTest, RestoresCompactionBackupAtStartup) {
   opened.value().reset();
   const auto backup =
       data_directory_ /
-      (std::string(rune::storage::kCompactionBackupPrefix) +
+      (std::string(wick::storage::kCompactionBackupPrefix) +
        "documents");
   std::filesystem::rename(data_directory_ / "documents", backup);
 
   auto recovered =
-      rune::storage::StorageEngine::open(data_directory_);
+      wick::storage::StorageEngine::open(data_directory_);
 
   ASSERT_TRUE(recovered);
   ASSERT_TRUE(std::filesystem::exists(
@@ -990,7 +990,7 @@ TEST_F(StorageEngineTest, RestoresCompactionBackupAtStartup) {
 }
 
 TEST_F(StorageEngineTest, PromotesReadyCompactionAtStartup) {
-  auto opened = rune::storage::StorageEngine::open(data_directory_);
+  auto opened = wick::storage::StorageEngine::open(data_directory_);
   ASSERT_TRUE(opened);
   ASSERT_TRUE(opened.value()->create_collection(config()));
   ASSERT_TRUE(opened.value()->append_insert(
@@ -1001,17 +1001,17 @@ TEST_F(StorageEngineTest, PromotesReadyCompactionAtStartup) {
   const auto final = data_directory_ / "documents";
   const auto ready =
       data_directory_ /
-      (std::string(rune::storage::kCompactionReadyPrefix) +
+      (std::string(wick::storage::kCompactionReadyPrefix) +
        "documents");
   const auto backup =
       data_directory_ /
-      (std::string(rune::storage::kCompactionBackupPrefix) +
+      (std::string(wick::storage::kCompactionBackupPrefix) +
        "documents");
   copy_directory(final, ready);
   std::filesystem::rename(final, backup);
 
   auto recovered =
-      rune::storage::StorageEngine::open(data_directory_);
+      wick::storage::StorageEngine::open(data_directory_);
 
   ASSERT_TRUE(recovered);
   ASSERT_TRUE(std::filesystem::exists(final));
@@ -1024,13 +1024,13 @@ TEST_F(StorageEngineTest, PromotesReadyCompactionAtStartup) {
 }
 
 TEST_F(StorageEngineTest, ReportsAnAbsentCleanShutdownMarker) {
-  auto opened = rune::storage::StorageEngine::open(data_directory_);
+  auto opened = wick::storage::StorageEngine::open(data_directory_);
   ASSERT_TRUE(opened);
   ASSERT_TRUE(opened.value()->create_collection(config()));
   ASSERT_TRUE(opened.value()->close());
   ASSERT_TRUE(std::filesystem::remove(data_directory_ / ".clean-shutdown"));
 
-  auto reopened = rune::storage::StorageEngine::open(data_directory_);
+  auto reopened = wick::storage::StorageEngine::open(data_directory_);
 
   ASSERT_TRUE(reopened);
   EXPECT_FALSE(reopened.value()->previous_shutdown_was_clean());

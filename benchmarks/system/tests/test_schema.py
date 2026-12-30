@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from rune_bench.schema import (
+from wick_bench.schema import (
     BenchmarkProfile,
     DatasetConfig,
     DistanceMetric,

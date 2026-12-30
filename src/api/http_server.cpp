@@ -1,4 +1,4 @@
-#include "rune/api/http_server.hpp"
+#include "wick/api/http_server.hpp"
 
 #include "metadata_json.hpp"
 
@@ -21,19 +21,19 @@
 #include <utility>
 #include <vector>
 
-#include "rune/collection.hpp"
-#include "rune/error.hpp"
-#include "rune/index/index_config.hpp"
-#include "rune/index/vector_index.hpp"
-#include "rune/metadata.hpp"
-#include "rune/record.hpp"
-#include "rune/result.hpp"
-#include "rune/service/rune_service.hpp"
-#include "rune/types.hpp"
-#include "rune/vector/distance.hpp"
-#include "rune/version.hpp"
+#include "wick/collection.hpp"
+#include "wick/error.hpp"
+#include "wick/index/index_config.hpp"
+#include "wick/index/vector_index.hpp"
+#include "wick/metadata.hpp"
+#include "wick/record.hpp"
+#include "wick/result.hpp"
+#include "wick/service/wick_service.hpp"
+#include "wick/types.hpp"
+#include "wick/vector/distance.hpp"
+#include "wick/version.hpp"
 
-namespace rune::api {
+namespace wick::api {
 namespace {
 
 using Json = nlohmann::json;
@@ -418,7 +418,7 @@ Result<InsertInput> parse_insert_input(const Json& body) {
   });
 }
 
-void create_collection(RuneService& service, const httplib::Request& request,
+void create_collection(WickService& service, const httplib::Request& request,
                        httplib::Response& response) {
   auto body = parse_object(request, response);
   if (!body) {
@@ -438,7 +438,7 @@ void create_collection(RuneService& service, const httplib::Request& request,
                {{"collection", collection_json(created.value())}});
 }
 
-void list_collections(const RuneService& service, httplib::Response& response) {
+void list_collections(const WickService& service, httplib::Response& response) {
   Json collections = Json::array();
   for (const auto& collection : service.list_collections()) {
     collections.push_back(collection_json(collection));
@@ -447,7 +447,7 @@ void list_collections(const RuneService& service, httplib::Response& response) {
                {{"collections", std::move(collections)}});
 }
 
-void get_collection(const RuneService& service, std::string_view name,
+void get_collection(const WickService& service, std::string_view name,
                     httplib::Response& response) {
   const auto collection = service.get_collection(name);
   if (!collection) {
@@ -458,7 +458,7 @@ void get_collection(const RuneService& service, std::string_view name,
                {{"collection", collection_json(collection.value())}});
 }
 
-void delete_collection(RuneService& service, std::string_view name,
+void delete_collection(WickService& service, std::string_view name,
                        httplib::Response& response) {
   const auto deleted = service.delete_collection(name);
   if (!deleted) {
@@ -468,7 +468,7 @@ void delete_collection(RuneService& service, std::string_view name,
   response.status = httplib::StatusCode::NoContent_204;
 }
 
-void insert_record(RuneService& service, std::string_view collection,
+void insert_record(WickService& service, std::string_view collection,
                    const httplib::Request& request, httplib::Response& response) {
   auto body = parse_object(request, response);
   if (!body) {
@@ -492,7 +492,7 @@ void insert_record(RuneService& service, std::string_view collection,
                {{"id", id}, {"internal_id", inserted.value().value}});
 }
 
-void insert_batch(RuneService& service, std::string_view collection,
+void insert_batch(WickService& service, std::string_view collection,
                   const httplib::Request& request,
                   httplib::Response& response) {
   auto body = parse_object(request, response);
@@ -566,7 +566,7 @@ void insert_batch(RuneService& service, std::string_view collection,
                {{"records", std::move(inserted_records)}});
 }
 
-void get_record(const RuneService& service, std::string_view collection, std::string_view id,
+void get_record(const WickService& service, std::string_view collection, std::string_view id,
                 httplib::Response& response) {
   const auto record = service.get_record(collection, id);
   if (!record) {
@@ -576,7 +576,7 @@ void get_record(const RuneService& service, std::string_view collection, std::st
   respond_json(response, httplib::StatusCode::OK_200, {{"record", record_json(record.value())}});
 }
 
-void delete_record(RuneService& service, std::string_view collection, std::string_view id,
+void delete_record(WickService& service, std::string_view collection, std::string_view id,
                    httplib::Response& response) {
   const auto deleted = service.delete_record(collection, id);
   if (!deleted) {
@@ -586,15 +586,15 @@ void delete_record(RuneService& service, std::string_view collection, std::strin
   response.status = httplib::StatusCode::NoContent_204;
 }
 
-void search(RuneService& service, std::string_view collection,
+void search(WickService& service, std::string_view collection,
             const httplib::Request& request, httplib::Response& response) {
   auto body = parse_object(request, response);
   if (!body) {
     return;
   }
-  constexpr std::array<std::string_view, 6> kAllowedFields{
+  constexpr std::array<std::string_view, 7> kAllowedFields{
       "vector", "top_k", "filter", "include_vector", "include_metadata",
-      "ef_search"};
+      "include_trace", "ef_search"};
   const auto fields_status = reject_unknown_fields(*body, kAllowedFields);
   if (!fields_status) {
     respond_error(response, fields_status.error());
@@ -625,6 +625,11 @@ void search(RuneService& service, std::string_view collection,
     respond_error(response, include_metadata.error());
     return;
   }
+  const auto include_trace = optional_bool(*body, "include_trace", false);
+  if (!include_trace) {
+    respond_error(response, include_trace.error());
+    return;
+  }
   std::optional<FilterExpression> filter;
   if (const auto iterator = body->find("filter"); iterator != body->end()) {
     auto parsed_filter = parse_filter_json(*iterator);
@@ -642,6 +647,10 @@ void search(RuneService& service, std::string_view collection,
       return;
     }
     search_options.ef_search = ef_search.value();
+  }
+  index::SearchTrace trace;
+  if (include_trace.value()) {
+    search_options.trace = &trace;
   }
 
   const auto started = std::chrono::steady_clock::now();
@@ -688,18 +697,37 @@ void search(RuneService& service, std::string_view collection,
   }
   const auto elapsed =
       std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started);
-  respond_json(response, httplib::StatusCode::OK_200,
-               {
-                   {"results", std::move(results)},
-                   {"search_time_ms", elapsed.count()},
-               });
+  Json payload{
+      {"results", std::move(results)},
+      {"search_time_ms", elapsed.count()},
+  };
+  if (include_trace.value()) {
+    payload["trace"] = nullptr;
+    if (trace.recorded) {
+      Json steps = Json::array();
+      for (const auto& step : trace.steps) {
+        steps.push_back({
+            {"level", step.level},
+            {"internal_id", step.internal_id.value},
+            {"from", step.from.value},
+            {"distance", step.distance},
+        });
+      }
+      payload["trace"] = {
+          {"compared", trace.compared},
+          {"truncated", trace.steps.size() < trace.compared},
+          {"steps", std::move(steps)},
+      };
+    }
+  }
+  respond_json(response, httplib::StatusCode::OK_200, std::move(payload));
 }
 
 }  // namespace
 
 class HttpServer::Impl {
  public:
-  explicit Impl(RuneService& service) : service_(service) {
+  explicit Impl(WickService& service) : service_(service) {
     server_.set_payload_max_length(kMaxRequestBytes);
 
     server_.Get("/v1/health", [](const httplib::Request&, httplib::Response& response) {
@@ -807,11 +835,11 @@ class HttpServer::Impl {
         });
   }
 
-  RuneService& service_;
+  WickService& service_;
   httplib::Server server_;
 };
 
-HttpServer::HttpServer(RuneService& service) : impl_(std::make_unique<Impl>(service)) {}
+HttpServer::HttpServer(WickService& service) : impl_(std::make_unique<Impl>(service)) {}
 
 HttpServer::~HttpServer() = default;
 
@@ -833,4 +861,4 @@ bool HttpServer::is_running() const { return impl_->server_.is_running(); }
 
 void HttpServer::stop() { impl_->server_.stop(); }
 
-}  // namespace rune::api
+}  // namespace wick::api

@@ -8,17 +8,17 @@
 #include <utility>
 #include <vector>
 
-#include "rune/collection.hpp"
-#include "rune/error.hpp"
-#include "rune/metadata.hpp"
-#include "rune/vector/distance.hpp"
+#include "wick/collection.hpp"
+#include "wick/error.hpp"
+#include "wick/metadata.hpp"
+#include "wick/vector/distance.hpp"
 
 namespace {
 
-using rune::Collection;
-using rune::CollectionConfig;
-using rune::ErrorCode;
-using rune::vector::DistanceMetric;
+using wick::Collection;
+using wick::CollectionConfig;
+using wick::ErrorCode;
+using wick::vector::DistanceMetric;
 
 TEST(CollectionTest, ValidatesCollectionConfiguration) {
   auto valid = Collection::create(
@@ -34,7 +34,7 @@ TEST(CollectionTest, ValidatesCollectionConfiguration) {
       CollectionConfig{.name = "papers", .dimensions = 0,
                        .metric = DistanceMetric::kCosine});
   auto excessive_dimensions = Collection::create(
-      CollectionConfig{.name = "papers", .dimensions = rune::kMaxVectorDimensions + 1,
+      CollectionConfig{.name = "papers", .dimensions = wick::kMaxVectorDimensions + 1,
                        .metric = DistanceMetric::kCosine});
   auto invalid_metric = Collection::create(
       CollectionConfig{.name = "papers", .dimensions = 384,
@@ -60,7 +60,7 @@ TEST(CollectionTest, InsertsAndRetrievesRecordSnapshot) {
   ASSERT_TRUE(created);
   auto collection = std::move(created).value();
   std::array<float, 3> values{1.0F, 2.0F, 3.0F};
-  rune::Metadata metadata{
+  wick::Metadata metadata{
       {"field", std::string("biology")},
       {"year", std::int64_t{2026}},
   };
@@ -89,7 +89,7 @@ TEST(CollectionTest, RejectsInvalidMetadataWithoutMutation) {
   ASSERT_TRUE(created);
   auto collection = std::move(created).value();
   constexpr std::array<float, 2> kValues{1.0F, 2.0F};
-  const rune::Metadata invalid{
+  const wick::Metadata invalid{
       {"score", std::numeric_limits<double>::quiet_NaN()}};
 
   const auto inserted = collection.insert("paper-001", kValues, invalid);
@@ -107,7 +107,7 @@ TEST(CollectionTest, RejectsInvalidRecordIdsWithoutMutation) {
   ASSERT_TRUE(created);
   auto collection = std::move(created).value();
   constexpr std::array<float, 2> kValues{1.0F, 2.0F};
-  const std::string too_long(rune::kMaxExternalIdBytes + 1, 'a');
+  const std::string too_long(wick::kMaxExternalIdBytes + 1, 'a');
 
   const auto empty = collection.insert("", kValues);
   const auto control = collection.insert("paper\n001", kValues);
@@ -206,7 +206,7 @@ TEST(CollectionTest, CompactsActiveRecordsAndRebuildsDenseIds) {
           .metric = DistanceMetric::kEuclidean,
           .index =
               {
-                  .type = rune::index::IndexType::kHnsw,
+                  .type = wick::index::IndexType::kHnsw,
                   .hnsw =
                       {
                           .m = 4,
@@ -223,11 +223,11 @@ TEST(CollectionTest, CompactsActiveRecordsAndRebuildsDenseIds) {
   constexpr std::array<float, 2> kLast{2.0F, 0.0F};
   ASSERT_TRUE(collection.insert(
       "first", kFirst,
-      rune::Metadata{{"position", std::int64_t{1}}}));
+      wick::Metadata{{"position", std::int64_t{1}}}));
   ASSERT_TRUE(collection.insert("deleted", kDeleted));
   ASSERT_TRUE(collection.insert(
       "last", kLast,
-      rune::Metadata{{"position", std::int64_t{3}}}));
+      wick::Metadata{{"position", std::int64_t{3}}}));
   ASSERT_TRUE(collection.remove("deleted"));
   EXPECT_EQ(collection.tombstone_size(), 1U);
   EXPECT_DOUBLE_EQ(collection.tombstone_ratio(), 1.0 / 3.0);
@@ -349,20 +349,20 @@ TEST(CollectionTest, ExactSearchFiltersBeforeRankingCandidates) {
   constexpr std::array<float, 1> kQuery{0.0F};
   ASSERT_TRUE(collection.insert(
       "physics", kClosest,
-      rune::Metadata{{"field", std::string("physics")},
+      wick::Metadata{{"field", std::string("physics")},
                      {"year", std::int64_t{2026}}}));
   ASSERT_TRUE(collection.insert(
       "biology", kEligible,
-      rune::Metadata{{"field", std::string("biology")},
+      wick::Metadata{{"field", std::string("biology")},
                      {"year", std::int64_t{2025}}}));
-  const auto filter = rune::FilterExpression::all({
-      rune::FilterExpression::comparison(
+  const auto filter = wick::FilterExpression::all({
+      wick::FilterExpression::comparison(
           {.field = "field",
-           .operation = rune::FilterOperator::kEqual,
+           .operation = wick::FilterOperator::kEqual,
            .value = std::string("biology")}),
-      rune::FilterExpression::comparison(
+      wick::FilterExpression::comparison(
           {.field = "year",
-           .operation = rune::FilterOperator::kGreaterThanOrEqual,
+           .operation = wick::FilterOperator::kGreaterThanOrEqual,
            .value = std::int64_t{2024}}),
   });
 
@@ -381,7 +381,7 @@ TEST(CollectionTest, RejectsInvalidFilterBeforeSearch) {
   ASSERT_TRUE(created);
   const auto collection = std::move(created).value();
   constexpr std::array<float, 1> kQuery{0.0F};
-  const auto invalid = rune::FilterExpression::all({});
+  const auto invalid = wick::FilterExpression::all({});
 
   const auto searched = collection.search(kQuery, 1, &invalid);
 

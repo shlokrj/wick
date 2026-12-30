@@ -6,18 +6,18 @@ import uuid
 
 import numpy as np
 
-from rune_client import Filter, RecordInput, RuneClient
+from wick_client import Filter, RecordInput, WickClient
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Run the Rune Python SDK example")
+    parser = argparse.ArgumentParser(description="Run the wick Python SDK example")
     parser.add_argument("--url", default="http://127.0.0.1:8080")
     arguments = parser.parse_args()
 
     collection = f"python-demo-{uuid.uuid4().hex[:8]}"
-    with RuneClient(arguments.url) as client:
+    with WickClient(arguments.url) as client:
         health = client.health()
-        print(f"connected: rune {health.version}")
+        print(f"connected: wick {health.version}")
         created = client.create_collection(
             name=collection,
             dimensions=3,

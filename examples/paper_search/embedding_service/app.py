@@ -82,7 +82,7 @@ def create_app(encoder: Encoder | None = None) -> FastAPI:
         yield
 
     application = FastAPI(
-        title="Rune paper-search embeddings",
+        title="wick paper-search embeddings",
         version="0.1.0",
         lifespan=lifespan,
     )

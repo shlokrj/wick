@@ -1,4 +1,4 @@
-#include "rune/storage/buffer_pool.hpp"
+#include "wick/storage/buffer_pool.hpp"
 
 #include <cassert>
 #include <cstddef>
@@ -10,12 +10,12 @@
 #include <stdexcept>
 #include <utility>
 
-#include "rune/error.hpp"
-#include "rune/result.hpp"
-#include "rune/storage/page.hpp"
-#include "rune/storage/page_manager.hpp"
+#include "wick/error.hpp"
+#include "wick/result.hpp"
+#include "wick/storage/page.hpp"
+#include "wick/storage/page_manager.hpp"
 
-namespace rune::storage {
+namespace wick::storage {
 
 PinnedPage::PinnedPage(PinnedPage&& other) noexcept
     : pool_(std::exchange(other.pool_, nullptr)),
@@ -340,4 +340,4 @@ Status BufferPool::resize_page(std::size_t frame_index,
   return resize_status;
 }
 
-}  // namespace rune::storage
+}  // namespace wick::storage

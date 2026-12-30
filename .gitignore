@@ -3,7 +3,7 @@
 /build-*/
 /cmake-build-*/
 /out/
-/rune-data/
+/wick-data/
 
 # compiler and test artifacts
 *.gcda
@@ -41,6 +41,8 @@ node_modules/
 *.swp
 
 # local AI working material
+/agents-kit/
+/CLAUDE.md
 /.ai/
 /.claude/
 /.codex/

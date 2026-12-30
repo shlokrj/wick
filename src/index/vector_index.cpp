@@ -1,4 +1,4 @@
-#include "rune/index/vector_index.hpp"
+#include "wick/index/vector_index.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -9,16 +9,16 @@
 #include <utility>
 #include <vector>
 
-#include "rune/error.hpp"
-#include "rune/index/hnsw_index.hpp"
-#include "rune/index/index_config.hpp"
-#include "rune/metadata.hpp"
-#include "rune/record.hpp"
-#include "rune/result.hpp"
-#include "rune/types.hpp"
-#include "rune/vector/distance.hpp"
+#include "wick/error.hpp"
+#include "wick/index/hnsw_index.hpp"
+#include "wick/index/index_config.hpp"
+#include "wick/metadata.hpp"
+#include "wick/record.hpp"
+#include "wick/result.hpp"
+#include "wick/types.hpp"
+#include "wick/vector/distance.hpp"
 
-namespace rune::index {
+namespace wick::index {
 namespace {
 
 struct BetterCandidate {
@@ -204,4 +204,4 @@ Result<std::unique_ptr<VectorIndex>> restore_vector_index(
   return Result<std::unique_ptr<VectorIndex>>::success(std::move(index));
 }
 
-}  // namespace rune::index
+}  // namespace wick::index

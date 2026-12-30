@@ -19,7 +19,7 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: configure
-        run: cmake --preset dev -DRUNE_WARNINGS_AS_ERRORS=ON
+        run: cmake --preset dev -DWICK_WARNINGS_AS_ERRORS=ON
 
       - name: build
         run: cmake --build --preset dev --parallel
@@ -51,7 +51,7 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: configure
-        run: cmake --preset tsan -DRUNE_WARNINGS_AS_ERRORS=ON
+        run: cmake --preset tsan -DWICK_WARNINGS_AS_ERRORS=ON
 
       - name: build
         run: cmake --build --preset tsan --parallel
@@ -115,17 +115,17 @@ jobs:
         run: |
           cmake --preset release \
             -DBUILD_TESTING=OFF \
-            -DRUNE_BUILD_BENCHMARKS=OFF \
-            -DRUNE_WARNINGS_AS_ERRORS=ON
-          cmake --build --preset release --target rune --parallel
+            -DWICK_BUILD_BENCHMARKS=OFF \
+            -DWICK_WARNINGS_AS_ERRORS=ON
+          cmake --build --preset release --target wick --parallel
 
       - name: run smoke profile
         run: |
           compiler="$(c++ --version | head -n 1)"
-          rune-bench run \
+          wick-bench run \
             --profile benchmarks/system/profiles/smoke.json \
-            --rune-binary build/release/rune \
-            --output "$RUNNER_TEMP/rune-smoke.json" \
+            --wick-binary build/release/wick \
+            --output "$RUNNER_TEMP/wick-smoke.json" \
             --repository . \
             --build-type Release \
             --compiler "$compiler"
@@ -134,8 +134,8 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: rune-smoke-ubuntu
-          path: ${{ runner.temp }}/rune-smoke.json
+          name: wick-smoke-ubuntu
+          path: ${{ runner.temp }}/wick-smoke.json
           if-no-files-found: ignore
 
   paper-search-demo:

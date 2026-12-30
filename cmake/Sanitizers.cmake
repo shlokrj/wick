@@ -1,10 +1,10 @@
-function(rune_enable_sanitizers target)
-  if(NOT RUNE_ENABLE_SANITIZERS AND NOT RUNE_ENABLE_THREAD_SANITIZER)
+function(wick_enable_sanitizers target)
+  if(NOT WICK_ENABLE_SANITIZERS AND NOT WICK_ENABLE_THREAD_SANITIZER)
     return()
   endif()
 
   if(MSVC)
-    message(FATAL_ERROR "Rune sanitizers are not supported with MSVC")
+    message(FATAL_ERROR "wick sanitizers are not supported with MSVC")
   endif()
 
   get_target_property(target_type "${target}" TYPE)
@@ -14,7 +14,7 @@ function(rune_enable_sanitizers target)
     set(sanitizer_scope PUBLIC)
   endif()
 
-  if(RUNE_ENABLE_THREAD_SANITIZER)
+  if(WICK_ENABLE_THREAD_SANITIZER)
     set(sanitizer_flags -fsanitize=thread -fno-omit-frame-pointer)
   else()
     set(sanitizer_flags -fsanitize=address,undefined -fno-omit-frame-pointer)

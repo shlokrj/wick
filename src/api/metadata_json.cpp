@@ -12,11 +12,11 @@
 #include <variant>
 #include <vector>
 
-#include "rune/error.hpp"
-#include "rune/metadata.hpp"
-#include "rune/result.hpp"
+#include "wick/error.hpp"
+#include "wick/metadata.hpp"
+#include "wick/result.hpp"
 
-namespace rune::api {
+namespace wick::api {
 namespace {
 
 using Json = nlohmann::json;
@@ -309,4 +309,4 @@ Json metadata_json(const Metadata& metadata) {
   return object;
 }
 
-}  // namespace rune::api
+}  // namespace wick::api

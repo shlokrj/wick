@@ -1,4 +1,4 @@
-function(rune_set_project_warnings target)
+function(wick_set_project_warnings target)
   get_target_property(target_type "${target}" TYPE)
   if(target_type STREQUAL "INTERFACE_LIBRARY")
     set(warning_scope INTERFACE)
@@ -8,7 +8,7 @@ function(rune_set_project_warnings target)
 
   if(MSVC)
     target_compile_options("${target}" "${warning_scope}" /W4 /permissive-)
-    if(RUNE_WARNINGS_AS_ERRORS)
+    if(WICK_WARNINGS_AS_ERRORS)
       target_compile_options("${target}" "${warning_scope}" /WX)
     endif()
   else()
@@ -28,7 +28,7 @@ function(rune_set_project_warnings target)
       -Wdouble-promotion
       -Wformat=2
     )
-    if(RUNE_WARNINGS_AS_ERRORS)
+    if(WICK_WARNINGS_AS_ERRORS)
       target_compile_options("${target}" "${warning_scope}" -Werror)
     endif()
   endif()

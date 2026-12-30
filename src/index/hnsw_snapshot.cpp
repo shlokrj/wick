@@ -1,4 +1,4 @@
-#include "rune/index/hnsw_index.hpp"
+#include "wick/index/hnsw_index.hpp"
 
 #include <algorithm>
 #include <array>
@@ -11,15 +11,15 @@
 #include <utility>
 #include <vector>
 
-#include "rune/common/checksum.hpp"
-#include "rune/error.hpp"
-#include "rune/index/index_config.hpp"
-#include "rune/record.hpp"
-#include "rune/result.hpp"
-#include "rune/types.hpp"
-#include "rune/vector/distance.hpp"
+#include "wick/common/checksum.hpp"
+#include "wick/error.hpp"
+#include "wick/index/index_config.hpp"
+#include "wick/record.hpp"
+#include "wick/result.hpp"
+#include "wick/types.hpp"
+#include "wick/vector/distance.hpp"
 
-namespace rune::index {
+namespace wick::index {
 namespace {
 
 constexpr std::array<std::byte, 8> kSnapshotMagic{
@@ -349,4 +349,4 @@ Result<std::unique_ptr<HnswIndex>> HnswIndex::restore(
   return Result<std::unique_ptr<HnswIndex>>::success(std::move(restored));
 }
 
-}  // namespace rune::index
+}  // namespace wick::index

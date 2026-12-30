@@ -5,27 +5,27 @@
 #include <span>
 #include <vector>
 
-#include "rune/error.hpp"
-#include "rune/wal/log_record.hpp"
+#include "wick/error.hpp"
+#include "wick/wal/log_record.hpp"
 
 namespace {
 
-using rune::ErrorCode;
-using rune::wal::LogRecord;
-using rune::wal::LogRecordType;
+using wick::ErrorCode;
+using wick::wal::LogRecord;
+using wick::wal::LogRecordType;
 
 TEST(WalLogRecordTest, EncodesAndValidatesFileHeader) {
-  const auto header = rune::wal::encode_wal_file_header();
+  const auto header = wick::wal::encode_wal_file_header();
 
-  EXPECT_TRUE(rune::wal::validate_wal_file_header(header));
-  EXPECT_EQ(header.size(), rune::wal::kWalFileHeaderBytes);
+  EXPECT_TRUE(wick::wal::validate_wal_file_header(header));
+  EXPECT_EQ(header.size(), wick::wal::kWalFileHeaderBytes);
 }
 
 TEST(WalLogRecordTest, RejectsMalformedFileHeader) {
-  auto header = rune::wal::encode_wal_file_header();
+  auto header = wick::wal::encode_wal_file_header();
   header[0] = std::byte{'X'};
 
-  const auto status = rune::wal::validate_wal_file_header(header);
+  const auto status = wick::wal::validate_wal_file_header(header);
 
   ASSERT_FALSE(status);
   EXPECT_EQ(status.error().code, ErrorCode::kCorruptionDetected);
@@ -57,16 +57,16 @@ TEST(WalLogRecordTest, RoundTripsMutationCommitAndCheckpointRecords) {
   };
 
   for (const auto& record : records) {
-    auto encoded = rune::wal::encode_log_record(record);
+    auto encoded = wick::wal::encode_log_record(record);
     ASSERT_TRUE(encoded);
     const auto encoded_span = std::span(encoded.value());
-    auto header = rune::wal::decode_log_record_header(
-        encoded_span.first(rune::wal::kWalRecordHeaderBytes));
+    auto header = wick::wal::decode_log_record_header(
+        encoded_span.first(wick::wal::kWalRecordHeaderBytes));
     ASSERT_TRUE(header);
-    auto decoded = rune::wal::decode_log_record(
+    auto decoded = wick::wal::decode_log_record(
         header.value(),
-        encoded_span.first(rune::wal::kWalRecordHeaderBytes),
-        encoded_span.subspan(rune::wal::kWalRecordHeaderBytes));
+        encoded_span.first(wick::wal::kWalRecordHeaderBytes),
+        encoded_span.subspan(wick::wal::kWalRecordHeaderBytes));
 
     ASSERT_TRUE(decoded);
     EXPECT_EQ(decoded.value().type, record.type);
@@ -86,8 +86,8 @@ TEST(WalLogRecordTest, DetectsHeaderAndPayloadCorruption) {
       .mutation_sequence = 4,
       .payload = {std::byte{'R'}, std::byte{'E'}, std::byte{'C'}},
   };
-  auto header_corrupt = rune::wal::encode_log_record(record);
-  auto payload_corrupt = rune::wal::encode_log_record(record);
+  auto header_corrupt = wick::wal::encode_log_record(record);
+  auto payload_corrupt = wick::wal::encode_log_record(record);
   ASSERT_TRUE(header_corrupt);
   ASSERT_TRUE(payload_corrupt);
   header_corrupt.value()[12] ^= std::byte{0x01};
@@ -96,13 +96,13 @@ TEST(WalLogRecordTest, DetectsHeaderAndPayloadCorruption) {
   for (const auto* encoded :
        {&header_corrupt.value(), &payload_corrupt.value()}) {
     const auto bytes = std::span(*encoded);
-    auto header = rune::wal::decode_log_record_header(
-        bytes.first(rune::wal::kWalRecordHeaderBytes));
+    auto header = wick::wal::decode_log_record_header(
+        bytes.first(wick::wal::kWalRecordHeaderBytes));
     ASSERT_TRUE(header);
-    const auto decoded = rune::wal::decode_log_record(
+    const auto decoded = wick::wal::decode_log_record(
         header.value(),
-        bytes.first(rune::wal::kWalRecordHeaderBytes),
-        bytes.subspan(rune::wal::kWalRecordHeaderBytes));
+        bytes.first(wick::wal::kWalRecordHeaderBytes),
+        bytes.subspan(wick::wal::kWalRecordHeaderBytes));
     ASSERT_FALSE(decoded);
     EXPECT_EQ(decoded.error().code, ErrorCode::kCorruptionDetected);
   }
@@ -141,7 +141,7 @@ TEST(WalLogRecordTest, RejectsInvalidTransactionShapes) {
   };
 
   for (const auto& record : invalid) {
-    const auto encoded = rune::wal::encode_log_record(record);
+    const auto encoded = wick::wal::encode_log_record(record);
     ASSERT_FALSE(encoded);
     EXPECT_EQ(encoded.error().code, ErrorCode::kInvalidArgument);
   }

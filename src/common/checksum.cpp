@@ -1,11 +1,11 @@
-#include "rune/common/checksum.hpp"
+#include "wick/common/checksum.hpp"
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <span>
 
-namespace rune {
+namespace wick {
 namespace {
 
 constexpr std::array<std::uint32_t, 256> make_crc32_table() {
@@ -34,4 +34,4 @@ std::uint32_t crc32(std::span<const std::byte> bytes) noexcept {
   return checksum ^ 0xFFFFFFFFU;
 }
 
-}  // namespace rune
+}  // namespace wick

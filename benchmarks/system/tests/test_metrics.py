@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from rune_bench.metrics import latency_summary, recall_at_k
+from wick_bench.metrics import latency_summary, recall_at_k
 
 
 def test_latency_summary_uses_nearest_rank_and_sample_thresholds() -> None:

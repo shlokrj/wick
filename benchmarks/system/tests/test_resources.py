@@ -3,7 +3,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from rune_bench.resources import allocated_directory_bytes
+from wick_bench.resources import allocated_directory_bytes
 
 
 def test_allocated_directory_bytes_counts_nested_files(tmp_path: Path) -> None:

@@ -1,4 +1,4 @@
-#include "rune/storage/storage_engine.hpp"
+#include "wick/storage/storage_engine.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -26,19 +26,19 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 
-#include "rune/collection.hpp"
-#include "rune/error.hpp"
-#include "rune/index/hnsw_index.hpp"
-#include "rune/index/index_config.hpp"
-#include "rune/result.hpp"
-#include "rune/storage/page.hpp"
-#include "rune/storage/paged_file.hpp"
-#include "rune/storage/serializer.hpp"
-#include "rune/types.hpp"
-#include "rune/vector/distance.hpp"
-#include "rune/wal/log_record.hpp"
+#include "wick/collection.hpp"
+#include "wick/error.hpp"
+#include "wick/index/hnsw_index.hpp"
+#include "wick/index/index_config.hpp"
+#include "wick/result.hpp"
+#include "wick/storage/page.hpp"
+#include "wick/storage/paged_file.hpp"
+#include "wick/storage/serializer.hpp"
+#include "wick/types.hpp"
+#include "wick/vector/distance.hpp"
+#include "wick/wal/log_record.hpp"
 
-namespace rune::storage {
+namespace wick::storage {
 namespace {
 
 using Json = nlohmann::json;
@@ -2236,4 +2236,4 @@ Status StorageEngine::close() {
   return Status::success();
 }
 
-}  // namespace rune::storage
+}  // namespace wick::storage

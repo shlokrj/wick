@@ -22,8 +22,11 @@ class SentenceTransformerEncoder:
     """Lazy runtime adapter around Sentence Transformers."""
 
     def __init__(self, model_name: str) -> None:
+        import torch
         from sentence_transformers import SentenceTransformer
 
+        self._torch = torch
+        self._bulk_threads = torch.get_num_threads()
         self._model_name = model_name
         self._model = SentenceTransformer(model_name)
         dimensions = self._model.get_embedding_dimension()
@@ -40,6 +43,9 @@ class SentenceTransformerEncoder:
         return self._dimensions
 
     def encode(self, texts: Sequence[str], input_type: InputType) -> list[list[float]]:
+        # One short question is faster on one thread. On a busy machine, many threads
+        # wait on each other and turn milliseconds into seconds.
+        self._torch.set_num_threads(1 if input_type == "query" else self._bulk_threads)
         encode_method = (
             self._model.encode_query if input_type == "query" else self._model.encode_document
         )

@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 from pydantic import ValidationError
 
-from rune_client import (
+from wick_client import (
     CollectionCreate,
     DistanceMetric,
     HnswIndexConfig,

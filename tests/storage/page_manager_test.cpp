@@ -10,9 +10,9 @@
 
 #include <unistd.h>
 
-#include "rune/error.hpp"
-#include "rune/storage/page.hpp"
-#include "rune/storage/page_manager.hpp"
+#include "wick/error.hpp"
+#include "wick/storage/page.hpp"
+#include "wick/storage/page_manager.hpp"
 
 namespace {
 
@@ -20,7 +20,7 @@ class PageManagerTest : public ::testing::Test {
  protected:
   PageManagerTest()
       : path_(std::filesystem::temp_directory_path() /
-              ("rune-pages-" + std::to_string(::getpid()) + "-" +
+              ("wick-pages-" + std::to_string(::getpid()) + "-" +
                std::to_string(next_path_.fetch_add(1)) + ".dat")) {}
 
   ~PageManagerTest() override {
@@ -35,8 +35,8 @@ class PageManagerTest : public ::testing::Test {
 std::atomic<std::uint64_t> PageManagerTest::next_path_{0};
 
 TEST_F(PageManagerTest, AllocatesWritesAndReloadsPages) {
-  auto opened = rune::storage::PageManager::open(
-      path_, rune::storage::PageFileMode::kCreateNew);
+  auto opened = wick::storage::PageManager::open(
+      path_, wick::storage::PageFileMode::kCreateNew);
   ASSERT_TRUE(opened);
   auto first = opened.value()->allocate_page();
   auto second = opened.value()->allocate_page();
@@ -51,8 +51,8 @@ TEST_F(PageManagerTest, AllocatesWritesAndReloadsPages) {
   ASSERT_TRUE(opened.value()->flush());
   opened.value().reset();
 
-  auto reopened = rune::storage::PageManager::open(
-      path_, rune::storage::PageFileMode::kOpenExisting);
+  auto reopened = wick::storage::PageManager::open(
+      path_, wick::storage::PageFileMode::kOpenExisting);
   ASSERT_TRUE(reopened);
   EXPECT_EQ(reopened.value()->page_count(), 2U);
   auto loaded = reopened.value()->read_page(1);
@@ -62,19 +62,19 @@ TEST_F(PageManagerTest, AllocatesWritesAndReloadsPages) {
 }
 
 TEST_F(PageManagerTest, EnforcesPageBoundsAndTruncation) {
-  auto opened = rune::storage::PageManager::open(
-      path_, rune::storage::PageFileMode::kCreateNew);
+  auto opened = wick::storage::PageManager::open(
+      path_, wick::storage::PageFileMode::kCreateNew);
   ASSERT_TRUE(opened);
   ASSERT_TRUE(opened.value()->allocate_page());
   ASSERT_TRUE(opened.value()->allocate_page());
   ASSERT_TRUE(opened.value()->truncate_pages(1));
   EXPECT_EQ(opened.value()->page_count(), 1U);
   EXPECT_EQ(std::filesystem::file_size(path_),
-            rune::storage::kPageSize);
+            wick::storage::kPageSize);
 
   const auto missing = opened.value()->read_page(1);
   ASSERT_FALSE(missing);
-  EXPECT_EQ(missing.error().code, rune::ErrorCode::kInvalidArgument);
+  EXPECT_EQ(missing.error().code, wick::ErrorCode::kInvalidArgument);
   EXPECT_FALSE(opened.value()->truncate_pages(2));
 }
 
@@ -85,24 +85,24 @@ TEST_F(PageManagerTest, RejectsPartialPhysicalPage) {
     file.put('x');
   }
 
-  auto opened = rune::storage::PageManager::open(
-      path_, rune::storage::PageFileMode::kOpenExisting);
+  auto opened = wick::storage::PageManager::open(
+      path_, wick::storage::PageFileMode::kOpenExisting);
 
   ASSERT_FALSE(opened);
   EXPECT_EQ(opened.error().code,
-            rune::ErrorCode::kCorruptionDetected);
+            wick::ErrorCode::kCorruptionDetected);
 }
 
 TEST_F(PageManagerTest, RejectsDuplicateCreation) {
-  auto created = rune::storage::PageManager::open(
-      path_, rune::storage::PageFileMode::kCreateNew);
+  auto created = wick::storage::PageManager::open(
+      path_, wick::storage::PageFileMode::kCreateNew);
   ASSERT_TRUE(created);
 
-  auto duplicate = rune::storage::PageManager::open(
-      path_, rune::storage::PageFileMode::kCreateNew);
+  auto duplicate = wick::storage::PageManager::open(
+      path_, wick::storage::PageFileMode::kCreateNew);
 
   ASSERT_FALSE(duplicate);
-  EXPECT_EQ(duplicate.error().code, rune::ErrorCode::kStorageError);
+  EXPECT_EQ(duplicate.error().code, wick::ErrorCode::kStorageError);
 }
 
 }  // namespace

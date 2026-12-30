@@ -6,9 +6,6 @@ custom HNSW search using cosine, squared-Euclidean, and dot-product distance.
 wick implements its own search indexes and binary persistence rather than
 wrapping another vector database.
 
-The existing package and wire-level names remain under Rune for compatibility
-while the public project name moves to wick.
-
 ## Tech stack
 
 | Area | Technology |
@@ -40,9 +37,9 @@ python -m pip install -e ./clients/python
 ```python
 import numpy as np
 
-from rune_client import RuneClient
+from wick_client import WickClient
 
-with RuneClient("http://127.0.0.1:8080") as client:
+with WickClient("http://127.0.0.1:8080") as client:
     results = client.search(
         collection="papers",
         vector=np.array([1.0, 0.0, 0.0], dtype=np.float32),

@@ -2,10 +2,10 @@
 
 #include <nlohmann/json_fwd.hpp>
 
-#include "rune/metadata.hpp"
-#include "rune/result.hpp"
+#include "wick/metadata.hpp"
+#include "wick/result.hpp"
 
-namespace rune::api {
+namespace wick::api {
 
 [[nodiscard]] Result<Metadata> parse_metadata_json(
     const nlohmann::json& value);
@@ -13,4 +13,4 @@ namespace rune::api {
     const nlohmann::json& value);
 [[nodiscard]] nlohmann::json metadata_json(const Metadata& metadata);
 
-}  // namespace rune::api
+}  // namespace wick::api

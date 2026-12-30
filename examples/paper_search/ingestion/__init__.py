@@ -1,1 +1,1 @@
-"""Corpus ingestion for the Rune paper-search demo."""
+"""Corpus ingestion for the wick paper-search demo."""

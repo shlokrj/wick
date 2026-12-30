@@ -5,7 +5,7 @@ from pathlib import Path
 
 import httpx
 import pytest
-from rune_client import RuneClient
+from wick_client import WickClient
 
 from ingestion.ingest import (
     COLLECTION_NAME,
@@ -24,7 +24,7 @@ def paper(record_id: str = "paper-one") -> Paper:
         authors=["Test Author"],
         year=2024,
         field="Aquaculture vision",
-        source="Rune demo proceedings",
+        source="wick demo proceedings",
     )
 
 
@@ -87,7 +87,7 @@ def test_resets_creates_and_populates_the_demo_collection() -> None:
             },
         )
 
-    def rune_handler(request: httpx.Request) -> httpx.Response:
+    def wick_handler(request: httpx.Request) -> httpx.Response:
         nonlocal internal_id
         body = json.loads(request.content) if request.content else None
         requests.append((request.method, request.url.path, body))
@@ -132,7 +132,7 @@ def test_resets_creates_and_populates_the_demo_collection() -> None:
             return httpx.Response(201, json={"records": results})
         if request.url.path == "/v1/flush":
             return httpx.Response(200, json={"flushed": True})
-        raise AssertionError(f"unexpected Rune request: {request.method} {request.url.path}")
+        raise AssertionError(f"unexpected wick request: {request.method} {request.url.path}")
 
     papers = [paper("one"), paper("two")]
     with (
@@ -140,12 +140,12 @@ def test_resets_creates_and_populates_the_demo_collection() -> None:
             base_url="http://embeddings.test",
             transport=httpx.MockTransport(embedding_handler),
         ) as embedding_client,
-        RuneClient(
-            "http://rune.test",
-            transport=httpx.MockTransport(rune_handler),
-        ) as rune,
+        WickClient(
+            "http://wick.test",
+            transport=httpx.MockTransport(wick_handler),
+        ) as wick,
     ):
-        result = ingest_corpus(rune, embedding_client, papers, reset=True, batch_size=1)
+        result = ingest_corpus(wick, embedding_client, papers, reset=True, batch_size=1)
 
     assert result.records == 2
     assert result.dimensions == 2
@@ -201,7 +201,7 @@ def test_resumes_after_a_verified_corpus_prefix() -> None:
             },
         )
 
-    def rune_handler(request: httpx.Request) -> httpx.Response:
+    def wick_handler(request: httpx.Request) -> httpx.Response:
         if request.method == "GET" and request.url.path == "/v1/collections/papers":
             return httpx.Response(200, json={"collection": collection})
         if request.method == "GET" and "/records/" in request.url.path:
@@ -243,20 +243,20 @@ def test_resumes_after_a_verified_corpus_prefix() -> None:
             )
         if request.url.path == "/v1/flush":
             return httpx.Response(200, json={"flushed": True})
-        raise AssertionError(f"unexpected Rune request: {request.method} {request.url.path}")
+        raise AssertionError(f"unexpected wick request: {request.method} {request.url.path}")
 
     with (
         httpx.Client(
             base_url="http://embeddings.test",
             transport=httpx.MockTransport(embedding_handler),
         ) as embedding_client,
-        RuneClient(
-            "http://rune.test",
-            transport=httpx.MockTransport(rune_handler),
-        ) as rune,
+        WickClient(
+            "http://wick.test",
+            transport=httpx.MockTransport(wick_handler),
+        ) as wick,
     ):
         result = ingest_corpus(
-            rune,
+            wick,
             embedding_client,
             papers,
             reset=False,

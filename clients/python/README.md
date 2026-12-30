@@ -1,12 +1,12 @@
-# Rune Python client
+# wick Python client
 
-`rune-client` is the typed synchronous Python client for Rune's `/v1` HTTP
+`wick-client` is the typed synchronous Python client for wick's `/v1` HTTP
 API. It supports Python 3.11+, validates requests before network I/O, accepts
 NumPy vectors, and parses responses into Pydantic models.
 
 ## Install
 
-From a Rune checkout:
+From a wick checkout:
 
 ```console
 python -m pip install -e ./clients/python
@@ -16,12 +16,12 @@ The client is not published to PyPI yet.
 
 ## Use
 
-Start Rune:
+Start wick:
 
 ```console
 cmake --preset release
 cmake --build --preset release
-./build/release/rune serve --data-dir ./rune-data --host 127.0.0.1 --port 8080
+./build/release/wick serve --data-dir ./wick-data --host 127.0.0.1 --port 8080
 ```
 
 Then use the SDK:
@@ -29,9 +29,9 @@ Then use the SDK:
 ```python
 import numpy as np
 
-from rune_client import Filter, RecordInput, RuneClient
+from wick_client import Filter, RecordInput, WickClient
 
-with RuneClient("http://127.0.0.1:8080", timeout=5.0) as client:
+with WickClient("http://127.0.0.1:8080", timeout=5.0) as client:
     client.create_collection(
         name="papers",
         dimensions=3,
@@ -73,7 +73,7 @@ with RuneClient("http://127.0.0.1:8080", timeout=5.0) as client:
         print(result.id, result.distance, result.metadata)
 ```
 
-`RuneClient` also provides:
+`WickClient` also provides:
 
 - `health()`, `status()`, and `flush()`;
 - `list_collections()`, `get_collection()`, and `delete_collection()`;
@@ -82,13 +82,13 @@ with RuneClient("http://127.0.0.1:8080", timeout=5.0) as client:
 
 Every path component is percent-encoded separately. IDs containing spaces and
 other ordinary URL-reserved characters work. The SDK rejects `/` in record
-IDs because Rune's current HTTP router decodes an encoded slash before route
+IDs because wick's current HTTP router decodes an encoded slash before route
 matching, making that record impossible to retrieve or delete through the
 REST API.
 
 ## Filters
 
-`Filter` supports every Rune operator:
+`Filter` supports every wick operator:
 
 ```python
 Filter.eq("field", "biology")
@@ -120,7 +120,7 @@ the successful insertions and `BatchInsertError.cause` contains the underlying
 error. Those earlier records remain committed. A local validation failure
 sends no requests. Batches are limited to 1,000 records.
 
-`insert_batch()` sends the validated records to Rune in one bounded HTTP
+`insert_batch()` sends the validated records to wick in one bounded HTTP
 request. It is intended for controlled bulk loading and returns results in
 input order. The server validates the whole request shape and duplicate IDs
 before insertion. A conflict with data already stored in the collection can
@@ -131,17 +131,17 @@ request body at 8 MiB.
 
 ## Errors
 
-All SDK exceptions derive from `RuneError`.
+All SDK exceptions derive from `WickError`.
 
-- `RuneInputError`: local validation failed.
-- `RuneTimeoutError` and `RuneConnectionError`: no response was received.
+- `WickInputError`: local validation failed.
+- `WickTimeoutError` and `WickConnectionError`: no response was received.
 - `CollectionNotFoundError` and `RecordNotFoundError`: missing resources.
 - `CollectionAlreadyExistsError` and `DuplicateIdError`: conflicts.
-- `RuneValidationError`: Rune rejected the request.
-- `RuneServerError`: Rune reported an internal or storage error.
-- `RuneProtocolError`: the response did not match the documented API.
+- `WickValidationError`: wick rejected the request.
+- `WickServerError`: wick reported an internal or storage error.
+- `WickProtocolError`: the response did not match the documented API.
 
-API exceptions retain `status_code`, Rune's `code`, and its `message`.
+API exceptions retain `status_code`, wick's `code`, and its `message`.
 
 The client does not currently retry requests. Callers must decide whether a
 failed mutation is safe to retry.
@@ -159,7 +159,7 @@ pytest -m 'not integration'
 Run the live-server integration test separately:
 
 ```console
-RUNE_TEST_URL=http://127.0.0.1:8080 \
+WICK_TEST_URL=http://127.0.0.1:8080 \
   pytest clients/python/tests/test_integration.py -v
 ```
 

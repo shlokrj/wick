@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import socket
 
-from rune_bench.process import reserve_local_port
+from wick_bench.process import reserve_local_port
 
 
 def test_reserved_local_port_is_bindable() -> None:

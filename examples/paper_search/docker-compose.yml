@@ -1,7 +1,7 @@
-name: rune-paper-search
+name: wick-paper-search
 
 services:
-  rune:
+  wick:
     build:
       context: ../..
       dockerfile: Dockerfile
@@ -12,11 +12,11 @@ services:
       - --port
       - "8080"
       - --data-dir
-      - /var/lib/rune
+      - /var/lib/wick
     ports:
       - "8080:8080"
     volumes:
-      - rune-data:/var/lib/rune
+      - wick-data:/var/lib/wick
     healthcheck:
       test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:8080/v1/health"]
       interval: 5s
@@ -52,7 +52,7 @@ services:
       context: ../..
       dockerfile: examples/paper_search/ingestion/Dockerfile
     depends_on:
-      rune:
+      wick:
         condition: service_healthy
       embeddings:
         condition: service_healthy
@@ -64,8 +64,8 @@ services:
       dockerfile: Dockerfile
     environment:
       EMBEDDING_URL: http://embeddings:8000
-      RUNE_URL: http://rune:8080
-      RUNE_COLLECTION: papers
+      WICK_URL: http://wick:8080
+      WICK_COLLECTION: papers
     depends_on:
       ingest:
         condition: service_completed_successfully
@@ -84,5 +84,5 @@ services:
       retries: 20
 
 volumes:
-  rune-data:
+  wick-data:
   model-cache:

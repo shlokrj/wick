@@ -1,4 +1,4 @@
-#include "rune/storage/page_manager.hpp"
+#include "wick/storage/page_manager.hpp"
 
 #include <array>
 #include <cerrno>
@@ -19,11 +19,11 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 
-#include "rune/error.hpp"
-#include "rune/result.hpp"
-#include "rune/storage/page.hpp"
+#include "wick/error.hpp"
+#include "wick/result.hpp"
+#include "wick/storage/page.hpp"
 
-namespace rune::storage {
+namespace wick::storage {
 namespace {
 
 Error storage_error(std::string message) {
@@ -275,4 +275,4 @@ std::size_t PageManager::page_count() const {
   return page_count_;
 }
 
-}  // namespace rune::storage
+}  // namespace wick::storage

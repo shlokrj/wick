@@ -15,10 +15,10 @@
 
 #include <unistd.h>
 
-#include "rune/error.hpp"
-#include "rune/storage/buffer_pool.hpp"
-#include "rune/storage/page.hpp"
-#include "rune/storage/page_manager.hpp"
+#include "wick/error.hpp"
+#include "wick/storage/buffer_pool.hpp"
+#include "wick/storage/page.hpp"
+#include "wick/storage/page_manager.hpp"
 
 namespace {
 
@@ -72,8 +72,8 @@ double elapsed_ms(Operation&& operation) {
       .count();
 }
 
-int report_error(const rune::Error& error) {
-  std::cerr << rune::to_string(error.code) << ": " << error.message
+int report_error(const wick::Error& error) {
+  std::cerr << wick::to_string(error.code) << ": " << error.message
             << '\n';
   return EXIT_FAILURE;
 }
@@ -89,29 +89,29 @@ struct TemporaryFile {
 
 struct WorkloadResult {
   double milliseconds;
-  rune::storage::BufferPoolMetrics metrics;
+  wick::storage::BufferPoolMetrics metrics;
   std::uint64_t checksum;
 };
 
-rune::Result<WorkloadResult> run_workload(
+wick::Result<WorkloadResult> run_workload(
     const std::filesystem::path& path, std::size_t capacity,
     std::size_t pages, std::size_t reads, bool prewarm) {
-  auto pool = rune::storage::BufferPool::open(
-      path, capacity, rune::storage::PageFileMode::kOpenExisting);
+  auto pool = wick::storage::BufferPool::open(
+      path, capacity, wick::storage::PageFileMode::kOpenExisting);
   if (!pool) {
-    return rune::Result<WorkloadResult>::failure(pool.error());
+    return wick::Result<WorkloadResult>::failure(pool.error());
   }
   if (prewarm) {
     for (std::size_t index = 0; index < pages; ++index) {
       auto page = pool.value()->fetch_page(index);
       if (!page) {
-        return rune::Result<WorkloadResult>::failure(page.error());
+        return wick::Result<WorkloadResult>::failure(page.error());
       }
     }
   }
   pool.value()->reset_metrics();
 
-  rune::Error failure{};
+  wick::Error failure{};
   bool failed = false;
   std::uint64_t checksum = 0;
   const double milliseconds = elapsed_ms([&] {
@@ -127,9 +127,9 @@ rune::Result<WorkloadResult> run_workload(
     }
   });
   if (failed) {
-    return rune::Result<WorkloadResult>::failure(failure);
+    return wick::Result<WorkloadResult>::failure(failure);
   }
-  return rune::Result<WorkloadResult>::success({
+  return wick::Result<WorkloadResult>::success({
       .milliseconds = milliseconds,
       .metrics = pool.value()->metrics(),
       .checksum = checksum,
@@ -142,19 +142,19 @@ int main(int argument_count, char** arguments) {
   BenchmarkConfig config;
   if (!parse_arguments(argument_count, arguments, config)) {
     std::cerr
-        << "usage: rune_buffer_pool_benchmark [--pages N] [--reads N]\n";
+        << "usage: wick_buffer_pool_benchmark [--pages N] [--reads N]\n";
     return EXIT_FAILURE;
   }
 
   TemporaryFile file{
       .path = std::filesystem::temp_directory_path() /
-              ("rune-buffer-benchmark-" +
+              ("wick-buffer-benchmark-" +
                std::to_string(::getpid()) + ".dat"),
   };
   std::error_code error;
   std::filesystem::remove(file.path, error);
-  auto manager = rune::storage::PageManager::open(
-      file.path, rune::storage::PageFileMode::kCreateNew);
+  auto manager = wick::storage::PageManager::open(
+      file.path, wick::storage::PageFileMode::kCreateNew);
   if (!manager) {
     return report_error(manager.error());
   }
@@ -197,9 +197,9 @@ int main(int argument_count, char** arguments) {
 
   const double reads = static_cast<double>(config.reads);
   std::cout << std::fixed << std::setprecision(3)
-            << "rune buffer pool benchmark\n"
+            << "wick buffer pool benchmark\n"
             << "pages=" << config.pages << " reads=" << config.reads
-            << " page_bytes=" << rune::storage::kPageSize << '\n'
+            << " page_bytes=" << wick::storage::kPageSize << '\n'
             << "cold_capacity=1"
             << " elapsed_ms=" << cold.value().milliseconds
             << " ns_per_read="

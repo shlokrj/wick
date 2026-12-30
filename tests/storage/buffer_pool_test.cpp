@@ -9,10 +9,10 @@
 
 #include <unistd.h>
 
-#include "rune/error.hpp"
-#include "rune/storage/buffer_pool.hpp"
-#include "rune/storage/page.hpp"
-#include "rune/storage/page_manager.hpp"
+#include "wick/error.hpp"
+#include "wick/storage/buffer_pool.hpp"
+#include "wick/storage/page.hpp"
+#include "wick/storage/page_manager.hpp"
 
 namespace {
 
@@ -20,7 +20,7 @@ class BufferPoolTest : public ::testing::Test {
  protected:
   BufferPoolTest()
       : path_(std::filesystem::temp_directory_path() /
-              ("rune-buffer-pool-" + std::to_string(::getpid()) + "-" +
+              ("wick-buffer-pool-" + std::to_string(::getpid()) + "-" +
                std::to_string(next_path_.fetch_add(1)) + ".dat")) {}
 
   ~BufferPoolTest() override {
@@ -29,8 +29,8 @@ class BufferPoolTest : public ::testing::Test {
   }
 
   void create_pages(std::size_t count) {
-    auto manager = rune::storage::PageManager::open(
-        path_, rune::storage::PageFileMode::kCreateNew);
+    auto manager = wick::storage::PageManager::open(
+        path_, wick::storage::PageFileMode::kCreateNew);
     ASSERT_TRUE(manager);
     for (std::size_t index = 0; index < count; ++index) {
       auto page = manager.value()->allocate_page();
@@ -51,8 +51,8 @@ std::atomic<std::uint64_t> BufferPoolTest::next_path_{0};
 
 TEST_F(BufferPoolTest, ReturnsHitsAndEnforcesCapacityWithClockEviction) {
   create_pages(3);
-  auto pool = rune::storage::BufferPool::open(
-      path_, 2, rune::storage::PageFileMode::kOpenExisting);
+  auto pool = wick::storage::BufferPool::open(
+      path_, 2, wick::storage::PageFileMode::kOpenExisting);
   ASSERT_TRUE(pool);
 
   ASSERT_TRUE(pool.value()->fetch_page(0));
@@ -71,8 +71,8 @@ TEST_F(BufferPoolTest, ReturnsHitsAndEnforcesCapacityWithClockEviction) {
 
 TEST_F(BufferPoolTest, NeverEvictsAPinnedPage) {
   create_pages(2);
-  auto pool = rune::storage::BufferPool::open(
-      path_, 1, rune::storage::PageFileMode::kOpenExisting);
+  auto pool = wick::storage::BufferPool::open(
+      path_, 1, wick::storage::PageFileMode::kOpenExisting);
   ASSERT_TRUE(pool);
   auto pinned = pool.value()->fetch_page(0);
   ASSERT_TRUE(pinned);
@@ -80,7 +80,7 @@ TEST_F(BufferPoolTest, NeverEvictsAPinnedPage) {
   auto blocked = pool.value()->fetch_page(1);
 
   ASSERT_FALSE(blocked);
-  EXPECT_EQ(blocked.error().code, rune::ErrorCode::kStorageError);
+  EXPECT_EQ(blocked.error().code, wick::ErrorCode::kStorageError);
   EXPECT_EQ(pinned.value().payload()[0], std::byte{1});
   pinned.value().release();
   EXPECT_TRUE(pool.value()->fetch_page(1));
@@ -88,8 +88,8 @@ TEST_F(BufferPoolTest, NeverEvictsAPinnedPage) {
 
 TEST_F(BufferPoolTest, FlushesDirtyPagesDuringEviction) {
   create_pages(2);
-  auto pool = rune::storage::BufferPool::open(
-      path_, 1, rune::storage::PageFileMode::kOpenExisting);
+  auto pool = wick::storage::BufferPool::open(
+      path_, 1, wick::storage::PageFileMode::kOpenExisting);
   ASSERT_TRUE(pool);
   {
     auto page = pool.value()->fetch_page(0);
@@ -101,8 +101,8 @@ TEST_F(BufferPoolTest, FlushesDirtyPagesDuringEviction) {
   EXPECT_EQ(pool.value()->metrics().dirty_flushes, 1U);
   pool.value().reset();
 
-  auto manager = rune::storage::PageManager::open(
-      path_, rune::storage::PageFileMode::kOpenExisting);
+  auto manager = wick::storage::PageManager::open(
+      path_, wick::storage::PageFileMode::kOpenExisting);
   ASSERT_TRUE(manager);
   auto persisted = manager.value()->read_page(0);
   ASSERT_TRUE(persisted);
@@ -110,8 +110,8 @@ TEST_F(BufferPoolTest, FlushesDirtyPagesDuringEviction) {
 }
 
 TEST_F(BufferPoolTest, PersistsNewDirtyPagesOnExplicitFlush) {
-  auto pool = rune::storage::BufferPool::open(
-      path_, 2, rune::storage::PageFileMode::kCreateNew);
+  auto pool = wick::storage::BufferPool::open(
+      path_, 2, wick::storage::PageFileMode::kCreateNew);
   ASSERT_TRUE(pool);
   {
     auto page = pool.value()->new_page();
@@ -125,8 +125,8 @@ TEST_F(BufferPoolTest, PersistsNewDirtyPagesOnExplicitFlush) {
   EXPECT_EQ(pool.value()->metrics().dirty_flushes, 1U);
   pool.value().reset();
 
-  auto reopened = rune::storage::BufferPool::open(
-      path_, 1, rune::storage::PageFileMode::kOpenExisting);
+  auto reopened = wick::storage::BufferPool::open(
+      path_, 1, wick::storage::PageFileMode::kOpenExisting);
   ASSERT_TRUE(reopened);
   auto page = reopened.value()->fetch_page(0);
   ASSERT_TRUE(page);
@@ -134,11 +134,11 @@ TEST_F(BufferPoolTest, PersistsNewDirtyPagesOnExplicitFlush) {
 }
 
 TEST_F(BufferPoolTest, RejectsZeroCapacity) {
-  auto pool = rune::storage::BufferPool::open(
-      path_, 0, rune::storage::PageFileMode::kCreateNew);
+  auto pool = wick::storage::BufferPool::open(
+      path_, 0, wick::storage::PageFileMode::kCreateNew);
 
   ASSERT_FALSE(pool);
-  EXPECT_EQ(pool.error().code, rune::ErrorCode::kInvalidArgument);
+  EXPECT_EQ(pool.error().code, wick::ErrorCode::kInvalidArgument);
 }
 
 }  // namespace

@@ -6,7 +6,7 @@
     "authors": ["Mira Chen", "Tomas Vale"],
     "year": 2024,
     "field": "Aquaculture vision",
-    "source": "Rune demo proceedings"
+    "source": "wick demo proceedings"
   },
   {
     "id": "stereo-fish-morphometrics-2023",
@@ -33,7 +33,7 @@
     "authors": ["Nadia Ruiz", "Peter Holm"],
     "year": 2025,
     "field": "Aquaculture vision",
-    "source": "Rune demo proceedings"
+    "source": "wick demo proceedings"
   },
   {
     "id": "underwater-calibration-2021",
@@ -87,7 +87,7 @@
     "authors": ["Rosa King", "Dae Kim"],
     "year": 2025,
     "field": "Precision livestock",
-    "source": "Rune demo proceedings"
+    "source": "wick demo proceedings"
   },
   {
     "id": "robot-grasp-pose-2024",
@@ -159,6 +159,6 @@
     "authors": ["Ada Flynn", "Ravi Shah"],
     "year": 2023,
     "field": "Information retrieval",
-    "source": "Rune demo proceedings"
+    "source": "wick demo proceedings"
   }
 ]

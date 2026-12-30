@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import numpy as np
 
-from rune_bench.dataset import Dataset, exact_ground_truth, generate_dataset
-from rune_bench.schema import DatasetConfig, DatasetManifest, DistanceMetric
+from wick_bench.dataset import Dataset, exact_ground_truth, generate_dataset
+from wick_bench.schema import DatasetConfig, DatasetManifest, DistanceMetric
 
 
 def _config(seed: int = 7) -> DatasetConfig:

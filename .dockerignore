@@ -3,11 +3,13 @@
 .ai
 .claude
 .codex
+agents-kit
+CLAUDE.md
 build
 build-*
 cmake-build-*
 out
-rune-data
+wick-data
 **/__pycache__
 **/.mypy_cache
 **/.pytest_cache

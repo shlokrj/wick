@@ -1,4 +1,4 @@
-#include "rune/storage/paged_file.hpp"
+#include "wick/storage/paged_file.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -10,13 +10,13 @@
 #include <span>
 #include <string>
 
-#include "rune/error.hpp"
-#include "rune/result.hpp"
-#include "rune/storage/buffer_pool.hpp"
-#include "rune/storage/page.hpp"
-#include "rune/storage/page_manager.hpp"
+#include "wick/error.hpp"
+#include "wick/result.hpp"
+#include "wick/storage/buffer_pool.hpp"
+#include "wick/storage/page.hpp"
+#include "wick/storage/page_manager.hpp"
 
-namespace rune::storage {
+namespace wick::storage {
 namespace {
 
 Error corruption(std::string message) {
@@ -172,4 +172,4 @@ Status PagedFile::truncate(std::uint64_t logical_size) {
 
 Status PagedFile::flush() { return buffer_pool_->flush_all(); }
 
-}  // namespace rune::storage
+}  // namespace wick::storage

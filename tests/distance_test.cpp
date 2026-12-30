@@ -7,13 +7,13 @@
 #include <random>
 #include <vector>
 
-#include "rune/error.hpp"
-#include "rune/vector/distance.hpp"
+#include "wick/error.hpp"
+#include "wick/vector/distance.hpp"
 
 namespace {
 
-using rune::ErrorCode;
-using rune::vector::DistanceMetric;
+using wick::ErrorCode;
+using wick::vector::DistanceMetric;
 
 TEST(DistanceTest, CosineCoversCanonicalDirections) {
   constexpr std::array<float, 2> kRight{1.0F, 0.0F};
@@ -21,9 +21,9 @@ TEST(DistanceTest, CosineCoversCanonicalDirections) {
   constexpr std::array<float, 2> kOrthogonal{0.0F, 1.0F};
   constexpr std::array<float, 2> kOpposite{-1.0F, 0.0F};
 
-  const auto identical = rune::vector::distance(kRight, kIdentical, DistanceMetric::kCosine);
-  const auto orthogonal = rune::vector::distance(kRight, kOrthogonal, DistanceMetric::kCosine);
-  const auto opposite = rune::vector::distance(kRight, kOpposite, DistanceMetric::kCosine);
+  const auto identical = wick::vector::distance(kRight, kIdentical, DistanceMetric::kCosine);
+  const auto orthogonal = wick::vector::distance(kRight, kOrthogonal, DistanceMetric::kCosine);
+  const auto opposite = wick::vector::distance(kRight, kOpposite, DistanceMetric::kCosine);
 
   ASSERT_TRUE(identical);
   ASSERT_TRUE(orthogonal);
@@ -37,7 +37,7 @@ TEST(DistanceTest, EuclideanReturnsSquaredL2Distance) {
   constexpr std::array<float, 3> kLeft{1.0F, 2.0F, 3.0F};
   constexpr std::array<float, 3> kRight{4.0F, 6.0F, 3.0F};
 
-  const auto result = rune::vector::distance(kLeft, kRight, DistanceMetric::kEuclidean);
+  const auto result = wick::vector::distance(kLeft, kRight, DistanceMetric::kEuclidean);
 
   ASSERT_TRUE(result);
   EXPECT_DOUBLE_EQ(result.value(), 25.0);
@@ -49,8 +49,8 @@ TEST(DistanceTest, DotProductIsNegatedForLowerIsBetterRanking) {
   constexpr std::array<float, 3> kWeakerMatch{1.0F, 0.0F, 0.0F};
 
   const auto stronger =
-      rune::vector::distance(kQuery, kStrongerMatch, DistanceMetric::kDotProduct);
-  const auto weaker = rune::vector::distance(kQuery, kWeakerMatch, DistanceMetric::kDotProduct);
+      wick::vector::distance(kQuery, kStrongerMatch, DistanceMetric::kDotProduct);
+  const auto weaker = wick::vector::distance(kQuery, kWeakerMatch, DistanceMetric::kDotProduct);
 
   ASSERT_TRUE(stronger);
   ASSERT_TRUE(weaker);
@@ -64,7 +64,7 @@ TEST(DistanceTest, AccumulatesLargeFiniteInputsInDoublePrecision) {
   constexpr std::array<float, 2> kLeft{kLarge, kLarge};
   constexpr std::array<float, 2> kRight{-kLarge, -kLarge};
 
-  const auto result = rune::vector::distance(kLeft, kRight, DistanceMetric::kEuclidean);
+  const auto result = wick::vector::distance(kLeft, kRight, DistanceMetric::kEuclidean);
 
   ASSERT_TRUE(result);
   EXPECT_TRUE(std::isfinite(result.value()));
@@ -97,9 +97,9 @@ TEST(DistanceTest, MatchesIndependentLongDoubleReference) {
     right_norm += right_value * right_value;
   }
 
-  const auto euclidean = rune::vector::distance(left, right, DistanceMetric::kEuclidean);
-  const auto dot_product = rune::vector::distance(left, right, DistanceMetric::kDotProduct);
-  const auto cosine = rune::vector::distance(left, right, DistanceMetric::kCosine);
+  const auto euclidean = wick::vector::distance(left, right, DistanceMetric::kEuclidean);
+  const auto dot_product = wick::vector::distance(left, right, DistanceMetric::kDotProduct);
+  const auto cosine = wick::vector::distance(left, right, DistanceMetric::kCosine);
 
   ASSERT_TRUE(euclidean);
   ASSERT_TRUE(dot_product);
@@ -114,7 +114,7 @@ TEST(DistanceTest, RejectsMismatchedDimensions) {
   constexpr std::array<float, 3> kLeft{1.0F, 2.0F, 3.0F};
   constexpr std::array<float, 2> kRight{1.0F, 2.0F};
 
-  const auto result = rune::vector::distance(kLeft, kRight, DistanceMetric::kEuclidean);
+  const auto result = wick::vector::distance(kLeft, kRight, DistanceMetric::kEuclidean);
 
   ASSERT_FALSE(result);
   EXPECT_EQ(result.error().code, ErrorCode::kDimensionMismatch);

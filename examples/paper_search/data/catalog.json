@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "kind": "synthetic",
-  "label": "original Rune demo",
+  "label": "original wick demo",
   "records": 18,
   "years": [2025, 2024, 2023, 2022, 2021, 2020],
   "fields": [
@@ -28,7 +28,7 @@
     "Embodied systems workshop",
     "Marine imaging notes",
     "Molecular systems preprints",
-    "Rune demo proceedings",
+    "wick demo proceedings",
     "Systems research exchange"
   ],
   "default_query": "How does animal orientation affect image-based weight estimation?",

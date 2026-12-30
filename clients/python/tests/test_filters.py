@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from rune_client import Filter
+from wick_client import Filter
 
 
 def test_filter_builders_emit_every_supported_predicate() -> None:

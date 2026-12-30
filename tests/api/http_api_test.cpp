@@ -11,8 +11,8 @@
 #include <thread>
 #include <vector>
 
-#include "rune/api/http_server.hpp"
-#include "rune/service/rune_service.hpp"
+#include "wick/api/http_server.hpp"
+#include "wick/service/wick_service.hpp"
 
 namespace {
 
@@ -69,8 +69,8 @@ class HttpApiTest : public testing::Test {
     return client.Post("/v1/collections", request.dump(), "application/json");
   }
 
-  rune::RuneService service_;
-  rune::api::HttpServer server_{service_};
+  wick::WickService service_;
+  wick::api::HttpServer server_{service_};
   int port_{-1};
   std::jthread server_thread_;
 };
@@ -410,6 +410,20 @@ TEST_F(HttpApiTest, CreatesAndSearchesHnswCollections) {
   EXPECT_EQ(results[0]["id"], "point-10");
   EXPECT_DOUBLE_EQ(results[0]["distance"].get<double>(), 0.0);
 
+  EXPECT_FALSE(parse_body(searched).contains("trace"));
+
+  Json traced_request = search_request;
+  traced_request["include_trace"] = true;
+  const auto traced = http.Post("/v1/collections/points/search",
+                                traced_request.dump(), "application/json");
+  ASSERT_TRUE(traced);
+  ASSERT_EQ(traced->status, 200);
+  const Json traced_body = parse_body(traced);
+  EXPECT_EQ(traced_body["results"], results);
+  EXPECT_EQ(traced_body["trace"]["compared"], traced_body["trace"]["steps"].size());
+  EXPECT_EQ(traced_body["trace"]["truncated"], false);
+  EXPECT_FALSE(traced_body["trace"]["steps"].empty());
+
   const Json invalid_breadth{
       {"vector", {10.0, 0.0}},
       {"top_k", 1},
@@ -621,7 +635,7 @@ TEST_F(HttpApiTest, ReturnsStructuredRequestValidationErrors) {
 
 TEST_F(HttpApiTest, RejectsBodiesAboveConfiguredLimit) {
   auto http = client();
-  const std::string oversized(rune::api::kMaxRequestBytes + 1, ' ');
+  const std::string oversized(wick::api::kMaxRequestBytes + 1, ' ');
 
   const auto response = http.Post("/v1/collections", oversized, "application/json");
 

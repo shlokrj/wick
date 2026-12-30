@@ -14,29 +14,29 @@
 #include <utility>
 #include <vector>
 
-#include "rune/collection.hpp"
-#include "rune/error.hpp"
-#include "rune/index/index_config.hpp"
-#include "rune/index/vector_index.hpp"
-#include "rune/metadata.hpp"
-#include "rune/service/rune_service.hpp"
-#include "rune/storage/serializer.hpp"
-#include "rune/storage/storage_engine.hpp"
-#include "rune/vector/distance.hpp"
-#include "rune/wal/log_record.hpp"
+#include "wick/collection.hpp"
+#include "wick/error.hpp"
+#include "wick/index/index_config.hpp"
+#include "wick/index/vector_index.hpp"
+#include "wick/metadata.hpp"
+#include "wick/service/wick_service.hpp"
+#include "wick/storage/serializer.hpp"
+#include "wick/storage/storage_engine.hpp"
+#include "wick/vector/distance.hpp"
+#include "wick/wal/log_record.hpp"
 
 namespace {
 
-using rune::CollectionConfig;
-using rune::ErrorCode;
-using rune::RuneService;
-using rune::vector::DistanceMetric;
+using wick::CollectionConfig;
+using wick::ErrorCode;
+using wick::WickService;
+using wick::vector::DistanceMetric;
 
 class TempDataDirectory {
  public:
   TempDataDirectory()
       : path_(std::filesystem::temp_directory_path() /
-              ("rune-service-test-" + std::to_string(next_directory_.fetch_add(1)))) {}
+              ("wick-service-test-" + std::to_string(next_directory_.fetch_add(1)))) {}
 
   TempDataDirectory(const TempDataDirectory&) = delete;
   TempDataDirectory& operator=(const TempDataDirectory&) = delete;
@@ -55,9 +55,9 @@ class TempDataDirectory {
 
 std::atomic<std::uint64_t> TempDataDirectory::next_directory_{0};
 
-rune::index::IndexConfig persistent_hnsw_config() {
+wick::index::IndexConfig persistent_hnsw_config() {
   return {
-      .type = rune::index::IndexType::kHnsw,
+      .type = wick::index::IndexType::kHnsw,
       .hnsw =
           {
               .m = 8,
@@ -70,7 +70,7 @@ rune::index::IndexConfig persistent_hnsw_config() {
 
 void create_persistent_hnsw(const std::filesystem::path& data_directory,
                             std::size_t record_count) {
-  auto opened = RuneService::open(data_directory);
+  auto opened = WickService::open(data_directory);
   ASSERT_TRUE(opened);
   ASSERT_TRUE(opened.value()->create_collection({
       .name = "points",
@@ -90,44 +90,44 @@ void create_persistent_hnsw(const std::filesystem::path& data_directory,
 std::filesystem::path index_path(
     const std::filesystem::path& data_directory) {
   return data_directory / "points" /
-         std::string(rune::storage::kIndexSnapshotFilename);
+         std::string(wick::storage::kIndexSnapshotFilename);
 }
 
 void append_committed_wal_mutation(
     const std::filesystem::path& data_directory,
-    const rune::storage::Mutation& mutation,
+    const wick::storage::Mutation& mutation,
     const CollectionConfig& config) {
   const auto path =
       data_directory / config.name /
-      std::string(rune::storage::kWalFilename);
+      std::string(wick::storage::kWalFilename);
   std::ifstream input(path, std::ios::binary);
   ASSERT_TRUE(input);
   input.seekg(
-      static_cast<std::streamoff>(rune::wal::kWalFileHeaderBytes));
-  std::array<std::byte, rune::wal::kWalRecordHeaderBytes> checkpoint_bytes{};
+      static_cast<std::streamoff>(wick::wal::kWalFileHeaderBytes));
+  std::array<std::byte, wick::wal::kWalRecordHeaderBytes> checkpoint_bytes{};
   input.read(reinterpret_cast<char*>(checkpoint_bytes.data()),
              static_cast<std::streamsize>(checkpoint_bytes.size()));
   ASSERT_TRUE(input);
   auto checkpoint =
-      rune::wal::decode_log_record_header(checkpoint_bytes);
+      wick::wal::decode_log_record_header(checkpoint_bytes);
   ASSERT_TRUE(checkpoint);
 
   auto primary =
-      rune::storage::encode_mutation_frame(mutation, config);
+      wick::storage::encode_mutation_frame(mutation, config);
   ASSERT_TRUE(primary);
   const auto type =
-      mutation.type == rune::storage::MutationType::kInsert
-          ? rune::wal::LogRecordType::kInsert
-          : rune::wal::LogRecordType::kDelete;
-  auto wal_mutation = rune::wal::encode_log_record({
+      mutation.type == wick::storage::MutationType::kInsert
+          ? wick::wal::LogRecordType::kInsert
+          : wick::wal::LogRecordType::kDelete;
+  auto wal_mutation = wick::wal::encode_log_record({
       .type = type,
       .lsn = checkpoint.value().lsn + 1U,
       .transaction_id = mutation.sequence,
       .mutation_sequence = mutation.sequence,
       .payload = primary.value(),
   });
-  auto commit = rune::wal::encode_log_record({
-      .type = rune::wal::LogRecordType::kCommit,
+  auto commit = wick::wal::encode_log_record({
+      .type = wick::wal::LogRecordType::kCommit,
       .lsn = checkpoint.value().lsn + 2U,
       .transaction_id = mutation.sequence,
       .mutation_sequence = mutation.sequence,
@@ -146,8 +146,8 @@ void append_committed_wal_mutation(
   ASSERT_TRUE(output);
 }
 
-TEST(RuneServiceTest, CreatesListsAndInspectsCollectionsInNameOrder) {
-  RuneService service;
+TEST(WickServiceTest, CreatesListsAndInspectsCollectionsInNameOrder) {
+  WickService service;
 
   const auto second = service.create_collection(
       CollectionConfig{.name = "zeta", .dimensions = 4,
@@ -169,8 +169,8 @@ TEST(RuneServiceTest, CreatesListsAndInspectsCollectionsInNameOrder) {
   EXPECT_EQ(inspected.value().active_records, 0U);
 }
 
-TEST(RuneServiceTest, RejectsDuplicateCollectionWithoutReplacingIt) {
-  RuneService service;
+TEST(WickServiceTest, RejectsDuplicateCollectionWithoutReplacingIt) {
+  WickService service;
   ASSERT_TRUE(service.create_collection(
       {.name = "papers", .dimensions = 3, .metric = DistanceMetric::kCosine}));
 
@@ -185,8 +185,8 @@ TEST(RuneServiceTest, RejectsDuplicateCollectionWithoutReplacingIt) {
   EXPECT_EQ(inspected.value().config.metric, DistanceMetric::kCosine);
 }
 
-TEST(RuneServiceTest, PropagatesCollectionConfigurationValidation) {
-  RuneService service;
+TEST(WickServiceTest, PropagatesCollectionConfigurationValidation) {
+  WickService service;
 
   const auto invalid = service.create_collection(
       {.name = "../papers", .dimensions = 3, .metric = DistanceMetric::kCosine});
@@ -196,8 +196,8 @@ TEST(RuneServiceTest, PropagatesCollectionConfigurationValidation) {
   EXPECT_TRUE(service.list_collections().empty());
 }
 
-TEST(RuneServiceTest, ReportsMissingCollectionsAcrossOperations) {
-  RuneService service;
+TEST(WickServiceTest, ReportsMissingCollectionsAcrossOperations) {
+  WickService service;
   constexpr std::array<float, 2> kVector{1.0F, 2.0F};
 
   const auto inspected = service.get_collection("missing");
@@ -221,8 +221,8 @@ TEST(RuneServiceTest, ReportsMissingCollectionsAcrossOperations) {
   EXPECT_EQ(collection_deleted.error().code, ErrorCode::kCollectionNotFound);
 }
 
-TEST(RuneServiceTest, CoordinatesRecordLifecycleAndCollectionStatistics) {
-  RuneService service;
+TEST(WickServiceTest, CoordinatesRecordLifecycleAndCollectionStatistics) {
+  WickService service;
   ASSERT_TRUE(service.create_collection(
       {.name = "papers", .dimensions = 2, .metric = DistanceMetric::kEuclidean}));
   constexpr std::array<float, 2> kFirst{0.0F, 0.0F};
@@ -251,8 +251,8 @@ TEST(RuneServiceTest, CoordinatesRecordLifecycleAndCollectionStatistics) {
   EXPECT_DOUBLE_EQ(inspected.value().tombstone_ratio, 0.5);
 }
 
-TEST(RuneServiceTest, CoordinatesMetadataInsertionAndFilteredSearch) {
-  RuneService service;
+TEST(WickServiceTest, CoordinatesMetadataInsertionAndFilteredSearch) {
+  WickService service;
   ASSERT_TRUE(service.create_collection(
       {.name = "papers", .dimensions = 1,
        .metric = DistanceMetric::kEuclidean}));
@@ -261,13 +261,13 @@ TEST(RuneServiceTest, CoordinatesMetadataInsertionAndFilteredSearch) {
   constexpr std::array<float, 1> kQuery{0.0F};
   ASSERT_TRUE(service.insert(
       "papers", "biology", kBiology,
-      rune::Metadata{{"field", std::string("biology")}}));
+      wick::Metadata{{"field", std::string("biology")}}));
   ASSERT_TRUE(service.insert(
       "papers", "physics", kPhysics,
-      rune::Metadata{{"field", std::string("physics")}}));
-  const auto filter = rune::FilterExpression::comparison({
+      wick::Metadata{{"field", std::string("physics")}}));
+  const auto filter = wick::FilterExpression::comparison({
       .field = "field",
-      .operation = rune::FilterOperator::kEqual,
+      .operation = wick::FilterOperator::kEqual,
       .value = std::string("biology"),
   });
 
@@ -282,8 +282,8 @@ TEST(RuneServiceTest, CoordinatesMetadataInsertionAndFilteredSearch) {
             "biology");
 }
 
-TEST(RuneServiceTest, AggregatesStatusAndDeletesCollections) {
-  RuneService service;
+TEST(WickServiceTest, AggregatesStatusAndDeletesCollections) {
+  WickService service;
   ASSERT_TRUE(service.create_collection(
       {.name = "first", .dimensions = 1, .metric = DistanceMetric::kEuclidean}));
   ASSERT_TRUE(service.create_collection(
@@ -311,10 +311,10 @@ TEST(RuneServiceTest, AggregatesStatusAndDeletesCollections) {
   EXPECT_EQ(after.tombstone_records, 1U);
 }
 
-TEST(RuneServiceTest, SerializesConcurrentMutationsPerCollection) {
+TEST(WickServiceTest, SerializesConcurrentMutationsPerCollection) {
   constexpr std::size_t kThreadCount = 4;
   constexpr std::size_t kRecordsPerThread = 250;
-  RuneService service;
+  WickService service;
   ASSERT_TRUE(service.create_collection(
       {.name = "records", .dimensions = 2, .metric = DistanceMetric::kEuclidean}));
   std::atomic<std::size_t> failures{0};
@@ -342,13 +342,13 @@ TEST(RuneServiceTest, SerializesConcurrentMutationsPerCollection) {
   EXPECT_EQ(inspected.value().active_records, kThreadCount * kRecordsPerThread);
 }
 
-TEST(RuneServiceTest, SearchesHnswDuringInsertAndDeleteStress) {
+TEST(WickServiceTest, SearchesHnswDuringInsertAndDeleteStress) {
   constexpr std::size_t kInitialRecords = 96;
   constexpr std::size_t kInsertedRecords = 64;
   constexpr std::size_t kDeletedRecords = 32;
   constexpr std::size_t kReaderCount = 4;
   constexpr std::size_t kSearchesPerReader = 120;
-  RuneService service;
+  WickService service;
   ASSERT_TRUE(service.create_collection({
       .name = "points",
       .dimensions = 2,
@@ -360,7 +360,7 @@ TEST(RuneServiceTest, SearchesHnswDuringInsertAndDeleteStress) {
         static_cast<float>(point), static_cast<float>(point % 7U)};
     ASSERT_TRUE(service.insert(
         "points", "point-" + std::to_string(point), vector,
-        rune::Metadata{{"ordinal", static_cast<std::int64_t>(point)}}));
+        wick::Metadata{{"ordinal", static_cast<std::int64_t>(point)}}));
   }
 
   std::atomic<bool> start{false};
@@ -404,7 +404,7 @@ TEST(RuneServiceTest, SearchesHnswDuringInsertAndDeleteStress) {
           static_cast<float>(point), static_cast<float>(point % 7U)};
       if (!service.insert(
               "points", "point-" + std::to_string(point), vector,
-              rune::Metadata{
+              wick::Metadata{
                   {"ordinal", static_cast<std::int64_t>(point)}})) {
         failures.fetch_add(1, std::memory_order_relaxed);
       }
@@ -429,10 +429,10 @@ TEST(RuneServiceTest, SearchesHnswDuringInsertAndDeleteStress) {
             kInitialRecords + kInsertedRecords - kDeletedRecords);
 }
 
-TEST(RuneServiceTest, CoordinatesCollectionDeletionWithActiveSearches) {
+TEST(WickServiceTest, CoordinatesCollectionDeletionWithActiveSearches) {
   constexpr std::size_t kRecordCount = 5'000;
   constexpr std::size_t kReaderCount = 8;
-  RuneService service;
+  WickService service;
   ASSERT_TRUE(service.create_collection({
       .name = "records",
       .dimensions = 4,
@@ -489,11 +489,11 @@ TEST(RuneServiceTest, CoordinatesCollectionDeletionWithActiveSearches) {
   EXPECT_EQ(after_delete.error().code, ErrorCode::kCollectionNotFound);
 }
 
-TEST(RuneServiceTest, CloseCoordinatesWithDurableWriters) {
+TEST(WickServiceTest, CloseCoordinatesWithDurableWriters) {
   constexpr std::size_t kWriterCount = 4;
   constexpr std::size_t kAttemptsPerWriter = 50;
   TempDataDirectory data_directory;
-  auto opened = RuneService::open(data_directory.path());
+  auto opened = WickService::open(data_directory.path());
   ASSERT_TRUE(opened);
   ASSERT_TRUE(opened.value()->create_collection({
       .name = "records",
@@ -548,7 +548,7 @@ TEST(RuneServiceTest, CloseCoordinatesWithDurableWriters) {
   ASSERT_TRUE(opened.value()->close());
   opened.value().reset();
 
-  auto reopened = RuneService::open(data_directory.path());
+  auto reopened = WickService::open(data_directory.path());
   ASSERT_TRUE(reopened);
   const auto inspected = reopened.value()->get_collection("records");
   ASSERT_TRUE(inspected);
@@ -556,11 +556,11 @@ TEST(RuneServiceTest, CloseCoordinatesWithDurableWriters) {
             successes.load(std::memory_order_relaxed));
 }
 
-TEST(RuneServiceTest, RestoresPersistentCollectionsAndRecordLifecycle) {
+TEST(WickServiceTest, RestoresPersistentCollectionsAndRecordLifecycle) {
   TempDataDirectory data_directory;
   std::chrono::system_clock::time_point original_created_at;
   {
-    auto opened = RuneService::open(data_directory.path());
+    auto opened = WickService::open(data_directory.path());
     ASSERT_TRUE(opened);
     const auto initial_status = opened.value()->status();
     EXPECT_TRUE(initial_status.persistent);
@@ -571,7 +571,7 @@ TEST(RuneServiceTest, RestoresPersistentCollectionsAndRecordLifecycle) {
     constexpr std::array<float, 2> kSecond{3.0F, 4.0F};
     ASSERT_TRUE(opened.value()->insert(
         "papers", "first", kFirst,
-        rune::Metadata{
+        wick::Metadata{
             {"field", std::string("biology")},
             {"peer_reviewed", true},
             {"year", std::int64_t{2026}},
@@ -589,7 +589,7 @@ TEST(RuneServiceTest, RestoresPersistentCollectionsAndRecordLifecycle) {
     ASSERT_TRUE(opened.value()->close());
   }
 
-  auto reopened = RuneService::open(data_directory.path());
+  auto reopened = WickService::open(data_directory.path());
 
   ASSERT_TRUE(reopened);
   EXPECT_TRUE(reopened.value()->status().previous_shutdown_was_clean);
@@ -606,9 +606,9 @@ TEST(RuneServiceTest, RestoresPersistentCollectionsAndRecordLifecycle) {
   ASSERT_TRUE(collection);
   EXPECT_EQ(collection.value().active_records, 1U);
   EXPECT_EQ(collection.value().allocated_records, 2U);
-  const auto filter = rune::FilterExpression::comparison({
+  const auto filter = wick::FilterExpression::comparison({
       .field = "year",
-      .operation = rune::FilterOperator::kGreaterThanOrEqual,
+      .operation = wick::FilterOperator::kGreaterThanOrEqual,
       .value = std::int64_t{2025},
   });
   constexpr std::array<float, 2> kQuery{1.0F, 2.0F};
@@ -624,11 +624,11 @@ TEST(RuneServiceTest, RestoresPersistentCollectionsAndRecordLifecycle) {
   EXPECT_EQ(reused_id.error().code, ErrorCode::kDuplicateId);
 }
 
-TEST(RuneServiceTest, LoadsHnswSnapshotAfterGracefulClose) {
+TEST(WickServiceTest, LoadsHnswSnapshotAfterGracefulClose) {
   TempDataDirectory data_directory;
   const auto index_config = persistent_hnsw_config();
   {
-    auto opened = RuneService::open(data_directory.path());
+    auto opened = WickService::open(data_directory.path());
     ASSERT_TRUE(opened);
     ASSERT_TRUE(opened.value()->create_collection({
         .name = "points",
@@ -646,7 +646,7 @@ TEST(RuneServiceTest, LoadsHnswSnapshotAfterGracefulClose) {
     ASSERT_TRUE(opened.value()->close());
   }
 
-  auto reopened = RuneService::open(data_directory.path());
+  auto reopened = WickService::open(data_directory.path());
   ASSERT_TRUE(reopened);
   EXPECT_TRUE(std::filesystem::exists(index_path(data_directory.path())));
   const auto inspected = reopened.value()->get_collection("points");
@@ -655,7 +655,7 @@ TEST(RuneServiceTest, LoadsHnswSnapshotAfterGracefulClose) {
   EXPECT_EQ(inspected.value().active_records, 99U);
   EXPECT_EQ(inspected.value().allocated_records, 100U);
   EXPECT_EQ(inspected.value().index_recovery,
-            rune::IndexRecoveryState::kLoaded);
+            wick::IndexRecoveryState::kLoaded);
 
   const std::array<float, 2> query{50.0F, 1.0F};
   const auto searched = reopened.value()->search(
@@ -667,9 +667,9 @@ TEST(RuneServiceTest, LoadsHnswSnapshotAfterGracefulClose) {
   }));
 }
 
-TEST(RuneServiceTest, CompactsTombstonesAndRebuildsHnswDurably) {
+TEST(WickServiceTest, CompactsTombstonesAndRebuildsHnswDurably) {
   TempDataDirectory data_directory;
-  auto opened = RuneService::open(data_directory.path());
+  auto opened = WickService::open(data_directory.path());
   ASSERT_TRUE(opened);
   ASSERT_TRUE(opened.value()->create_collection({
       .name = "points",
@@ -683,7 +683,7 @@ TEST(RuneServiceTest, CompactsTombstonesAndRebuildsHnswDurably) {
         static_cast<float>(point), 1.0F};
     ASSERT_TRUE(opened.value()->insert(
         "points", "point-" + std::to_string(point), vector,
-        rune::Metadata{{"payload", payload}}));
+        wick::Metadata{{"payload", payload}}));
   }
   for (std::size_t point = 0; point < 80; ++point) {
     ASSERT_TRUE(opened.value()->delete_record(
@@ -727,7 +727,7 @@ TEST(RuneServiceTest, CompactsTombstonesAndRebuildsHnswDurably) {
   ASSERT_TRUE(opened.value()->close());
   opened.value().reset();
 
-  auto reopened = RuneService::open(data_directory.path());
+  auto reopened = WickService::open(data_directory.path());
   ASSERT_TRUE(reopened);
   const auto inspected = reopened.value()->get_collection("points");
   ASSERT_TRUE(inspected);
@@ -735,7 +735,7 @@ TEST(RuneServiceTest, CompactsTombstonesAndRebuildsHnswDurably) {
   EXPECT_EQ(inspected.value().allocated_records, 21U);
   EXPECT_EQ(inspected.value().tombstone_records, 0U);
   EXPECT_EQ(inspected.value().index_recovery,
-            rune::IndexRecoveryState::kLoaded);
+            wick::IndexRecoveryState::kLoaded);
   EXPECT_TRUE(reopened.value()->get_record("points", "point-0"));
   auto recovered_search = reopened.value()->search("points", query, 1);
   ASSERT_TRUE(recovered_search);
@@ -743,9 +743,9 @@ TEST(RuneServiceTest, CompactsTombstonesAndRebuildsHnswDurably) {
   EXPECT_EQ(recovered_search.value()[0].external_id, "point-99");
 }
 
-TEST(RuneServiceTest, CoordinatesCompactionWithConcurrentSearches) {
+TEST(WickServiceTest, CoordinatesCompactionWithConcurrentSearches) {
   TempDataDirectory data_directory;
-  auto opened = RuneService::open(data_directory.path());
+  auto opened = WickService::open(data_directory.path());
   ASSERT_TRUE(opened);
   ASSERT_TRUE(opened.value()->create_collection({
       .name = "points",
@@ -799,29 +799,29 @@ TEST(RuneServiceTest, CoordinatesCompactionWithConcurrentSearches) {
   EXPECT_EQ(inspected.value().tombstone_records, 0U);
 }
 
-TEST(RuneServiceTest, RebuildsAndReplacesMissingHnswSnapshot) {
+TEST(WickServiceTest, RebuildsAndReplacesMissingHnswSnapshot) {
   TempDataDirectory data_directory;
   create_persistent_hnsw(data_directory.path(), 32);
   ASSERT_TRUE(std::filesystem::remove(index_path(data_directory.path())));
 
-  auto reopened = RuneService::open(data_directory.path());
+  auto reopened = WickService::open(data_directory.path());
   ASSERT_TRUE(reopened);
   const auto inspected = reopened.value()->get_collection("points");
   ASSERT_TRUE(inspected);
   EXPECT_EQ(inspected.value().index_recovery,
-            rune::IndexRecoveryState::kRebuilt);
+            wick::IndexRecoveryState::kRebuilt);
   ASSERT_TRUE(reopened.value()->close());
   EXPECT_TRUE(std::filesystem::exists(index_path(data_directory.path())));
 
-  auto loaded = RuneService::open(data_directory.path());
+  auto loaded = WickService::open(data_directory.path());
   ASSERT_TRUE(loaded);
   const auto loaded_info = loaded.value()->get_collection("points");
   ASSERT_TRUE(loaded_info);
   EXPECT_EQ(loaded_info.value().index_recovery,
-            rune::IndexRecoveryState::kLoaded);
+            wick::IndexRecoveryState::kLoaded);
 }
 
-TEST(RuneServiceTest, RebuildsCorruptHnswSnapshotWithoutChangingRecords) {
+TEST(WickServiceTest, RebuildsCorruptHnswSnapshotWithoutChangingRecords) {
   TempDataDirectory data_directory;
   create_persistent_hnsw(data_directory.path(), 32);
   {
@@ -838,14 +838,14 @@ TEST(RuneServiceTest, RebuildsCorruptHnswSnapshotWithoutChangingRecords) {
     ASSERT_TRUE(snapshot);
   }
 
-  auto reopened = RuneService::open(data_directory.path());
+  auto reopened = WickService::open(data_directory.path());
   ASSERT_TRUE(reopened);
   const auto inspected = reopened.value()->get_collection("points");
   const auto record = reopened.value()->get_record("points", "point-17");
   ASSERT_TRUE(inspected);
   ASSERT_TRUE(record);
   EXPECT_EQ(inspected.value().index_recovery,
-            rune::IndexRecoveryState::kRebuilt);
+            wick::IndexRecoveryState::kRebuilt);
   EXPECT_EQ(record.value().vector, (std::vector<float>{17.0F, 3.0F}));
   const std::array<float, 2> query{17.0F, 3.0F};
   const auto searched = reopened.value()->search("points", query, 1);
@@ -853,26 +853,26 @@ TEST(RuneServiceTest, RebuildsCorruptHnswSnapshotWithoutChangingRecords) {
   EXPECT_EQ(searched.value()[0].external_id, "point-17");
   ASSERT_TRUE(reopened.value()->close());
 
-  auto repaired = RuneService::open(data_directory.path());
+  auto repaired = WickService::open(data_directory.path());
   ASSERT_TRUE(repaired);
   const auto repaired_info = repaired.value()->get_collection("points");
   ASSERT_TRUE(repaired_info);
   EXPECT_EQ(repaired_info.value().index_recovery,
-            rune::IndexRecoveryState::kLoaded);
+            wick::IndexRecoveryState::kLoaded);
 }
 
-TEST(RuneServiceTest, RebuildsSnapshotMadeStaleByLaterMutation) {
+TEST(WickServiceTest, RebuildsSnapshotMadeStaleByLaterMutation) {
   TempDataDirectory data_directory;
   create_persistent_hnsw(data_directory.path(), 16);
   auto storage =
-      rune::storage::StorageEngine::open(data_directory.path());
+      wick::storage::StorageEngine::open(data_directory.path());
   ASSERT_TRUE(storage);
   ASSERT_TRUE(storage.value()->append_insert(
       "points", "late-point", std::array<float, 2>{99.0F, 1.0F}));
   ASSERT_TRUE(storage.value()->close());
   storage.value().reset();
 
-  auto reopened = RuneService::open(data_directory.path());
+  auto reopened = WickService::open(data_directory.path());
   ASSERT_TRUE(reopened);
   const auto inspected = reopened.value()->get_collection("points");
   const auto late = reopened.value()->get_record("points", "late-point");
@@ -880,10 +880,10 @@ TEST(RuneServiceTest, RebuildsSnapshotMadeStaleByLaterMutation) {
   ASSERT_TRUE(late);
   EXPECT_EQ(inspected.value().allocated_records, 17U);
   EXPECT_EQ(inspected.value().index_recovery,
-            rune::IndexRecoveryState::kRebuilt);
+            wick::IndexRecoveryState::kRebuilt);
 }
 
-TEST(RuneServiceTest, RebuildsHnswAfterWalRedo) {
+TEST(WickServiceTest, RebuildsHnswAfterWalRedo) {
   TempDataDirectory data_directory;
   create_persistent_hnsw(data_directory.path(), 16);
   const CollectionConfig config{
@@ -895,7 +895,7 @@ TEST(RuneServiceTest, RebuildsHnswAfterWalRedo) {
   append_committed_wal_mutation(
       data_directory.path(),
       {
-          .type = rune::storage::MutationType::kInsert,
+          .type = wick::storage::MutationType::kInsert,
           .external_id = "recovered-point",
           .vector = {99.0F, 1.0F},
           .sequence = 17,
@@ -907,7 +907,7 @@ TEST(RuneServiceTest, RebuildsHnswAfterWalRedo) {
   ASSERT_TRUE(std::filesystem::remove(
       data_directory.path() / ".clean-shutdown"));
 
-  auto reopened = RuneService::open(data_directory.path());
+  auto reopened = WickService::open(data_directory.path());
 
   ASSERT_TRUE(reopened);
   const auto inspected = reopened.value()->get_collection("points");
@@ -917,7 +917,7 @@ TEST(RuneServiceTest, RebuildsHnswAfterWalRedo) {
   ASSERT_TRUE(recovered);
   EXPECT_EQ(inspected.value().allocated_records, 17U);
   EXPECT_EQ(inspected.value().index_recovery,
-            rune::IndexRecoveryState::kRebuilt);
+            wick::IndexRecoveryState::kRebuilt);
   EXPECT_EQ(recovered.value().vector,
             (std::vector<float>{99.0F, 1.0F}));
   EXPECT_EQ(std::get<std::string>(
@@ -930,31 +930,31 @@ TEST(RuneServiceTest, RebuildsHnswAfterWalRedo) {
   EXPECT_EQ(searched.value()[0].external_id, "recovered-point");
 }
 
-TEST(RuneServiceTest, RemovesAbandonedTemporarySnapshotAndKeepsValidIndex) {
+TEST(WickServiceTest, RemovesAbandonedTemporarySnapshotAndKeepsValidIndex) {
   TempDataDirectory data_directory;
   create_persistent_hnsw(data_directory.path(), 16);
   const auto temporary =
       data_directory.path() / "points" /
-      std::string(rune::storage::kIndexSnapshotTemporaryFilename);
+      std::string(wick::storage::kIndexSnapshotTemporaryFilename);
   {
     std::ofstream file(temporary, std::ios::binary);
     ASSERT_TRUE(file);
     file << "incomplete";
   }
 
-  auto reopened = RuneService::open(data_directory.path());
+  auto reopened = WickService::open(data_directory.path());
   ASSERT_TRUE(reopened);
   EXPECT_FALSE(std::filesystem::exists(temporary));
   const auto inspected = reopened.value()->get_collection("points");
   ASSERT_TRUE(inspected);
   EXPECT_EQ(inspected.value().index_recovery,
-            rune::IndexRecoveryState::kLoaded);
+            wick::IndexRecoveryState::kLoaded);
 }
 
-TEST(RuneServiceTest, DoesNotCreateSnapshotForExactCollections) {
+TEST(WickServiceTest, DoesNotCreateSnapshotForExactCollections) {
   TempDataDirectory data_directory;
   {
-    auto opened = RuneService::open(data_directory.path());
+    auto opened = WickService::open(data_directory.path());
     ASSERT_TRUE(opened);
     ASSERT_TRUE(opened.value()->create_collection({
         .name = "exact",
@@ -968,12 +968,12 @@ TEST(RuneServiceTest, DoesNotCreateSnapshotForExactCollections) {
 
   EXPECT_FALSE(std::filesystem::exists(
       data_directory.path() / "exact" /
-      std::string(rune::storage::kIndexSnapshotFilename)));
+      std::string(wick::storage::kIndexSnapshotFilename)));
 }
 
-TEST(RuneServiceTest, RejectsSemanticallyInvalidMutationHistory) {
+TEST(WickServiceTest, RejectsSemanticallyInvalidMutationHistory) {
   TempDataDirectory data_directory;
-  auto storage = rune::storage::StorageEngine::open(data_directory.path());
+  auto storage = wick::storage::StorageEngine::open(data_directory.path());
   ASSERT_TRUE(storage);
   ASSERT_TRUE(storage.value()->create_collection(
       {.name = "papers", .dimensions = 2, .metric = DistanceMetric::kEuclidean}));
@@ -981,7 +981,7 @@ TEST(RuneServiceTest, RejectsSemanticallyInvalidMutationHistory) {
   ASSERT_TRUE(storage.value()->close());
   storage.value().reset();
 
-  const auto opened = RuneService::open(data_directory.path());
+  const auto opened = WickService::open(data_directory.path());
 
   ASSERT_FALSE(opened);
   EXPECT_EQ(opened.error().code, ErrorCode::kCorruptionDetected);

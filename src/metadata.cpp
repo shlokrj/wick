@@ -1,4 +1,4 @@
-#include "rune/metadata.hpp"
+#include "wick/metadata.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -12,10 +12,10 @@
 #include <variant>
 #include <vector>
 
-#include "rune/error.hpp"
-#include "rune/result.hpp"
+#include "wick/error.hpp"
+#include "wick/result.hpp"
 
-namespace rune {
+namespace wick {
 namespace {
 
 Error invalid_metadata(std::string message) {
@@ -551,4 +551,4 @@ bool matches_filter(const Metadata& metadata,
   return false;
 }
 
-}  // namespace rune
+}  // namespace wick

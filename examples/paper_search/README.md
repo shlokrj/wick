@@ -15,7 +15,7 @@ browser -> Next.js /api/search -> embedding service
                               -> wick /v1/collections/papers/search
 
 papers.json -> ingestion command -> embedding service
-                                -> Rune Python SDK -> wick
+                                -> wick Python SDK -> wick
 
 catalog.json ---------------------------> Next.js /api/status
 ```
@@ -34,7 +34,7 @@ The first start downloads the Sentence Transformer model into the
 healthy.
 
 Compose also exposes wick on port 8080 and the embedding service on port 8000.
-The `rune-data` volume preserves wick's database. Ingestion uses `--reset`, so
+The `wick-data` volume preserves wick's database. Ingestion uses `--reset`, so
 each Compose start replaces only the demo's `papers` collection.
 
 Stop the stack with:
@@ -88,7 +88,7 @@ are written beneath the ignored `.demo-data` directory.
 To use a different wick binary or Python environment:
 
 ```console
-RUNE_BIN=/path/to/rune PYTHON_BIN=/path/to/python ./run_demo.sh
+WICK_BIN=/path/to/wick PYTHON_BIN=/path/to/python ./run_demo.sh
 ```
 
 ## Use 100,000 public papers
@@ -116,6 +116,19 @@ Build a current 100,000-paper computer-science corpus and its UI catalog:
   .demo-data/arxiv-metadata-oai-snapshot.json \
   --limit 100000
 ```
+
+The interface draws every paper as a point. `frontend/public/papers.map` holds
+those positions for the 100,000-paper corpus. After indexing a different one,
+rebuild it while wick is running:
+
+```console
+.venv/bin/python -m ingestion.paper_map \
+  --corpus .demo-data/arxiv-papers.json \
+  --snapshot .demo-data/wick/papers/index.bin
+```
+
+If the map and the collection have different record counts, the page leaves the
+points out and search still works.
 
 Start the full local search:
 
@@ -165,7 +178,7 @@ The bundled fixture starts with:
 
 The leading matches should discuss fish pose, biomass, morphometrics, and
 orientation correction. Filter the same question to `Aquaculture vision`,
-2024, or `Rune demo proceedings` to see metadata predicates applied
+2024, or `wick demo proceedings` to see metadata predicates applied
 before the final ranking.
 
 The public corpus starts with:
@@ -199,7 +212,7 @@ falls back cleanly when its experimental canvas path is unavailable.
 | --- | --- | --- |
 | wick | Persistent vectors, metadata, HNSW indexing, filters, and ranking | 8080 |
 | FastAPI | Query/document embeddings with `all-MiniLM-L6-v2` | 8000 |
-| Ingestion | Corpus validation and batched insertion through `rune-client` | One shot |
+| Ingestion | Corpus validation and batched insertion through `wick-client` | One shot |
 | Next.js | Search orchestration and browser interface | 3000 |
 
 The embedding API exposes:
@@ -242,7 +255,7 @@ Transformer.
 
 ## Troubleshooting
 
-- If a health check never becomes ready, inspect `.demo-data/rune.log` and
+- If a health check never becomes ready, inspect `.demo-data/wick.log` and
   `.demo-data/embeddings.log`.
 - If a port is occupied, stop the existing process on 3000, 8000, or 8080
   before running the convenience launcher.

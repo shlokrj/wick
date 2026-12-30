@@ -1,4 +1,4 @@
-#include "rune/storage/serializer.hpp"
+#include "wick/storage/serializer.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -16,14 +16,14 @@
 #include <utility>
 #include <vector>
 
-#include "rune/collection.hpp"
-#include "rune/common/checksum.hpp"
-#include "rune/error.hpp"
-#include "rune/metadata.hpp"
-#include "rune/result.hpp"
-#include "rune/vector/validation.hpp"
+#include "wick/collection.hpp"
+#include "wick/common/checksum.hpp"
+#include "wick/error.hpp"
+#include "wick/metadata.hpp"
+#include "wick/result.hpp"
+#include "wick/vector/validation.hpp"
 
-namespace rune::storage {
+namespace wick::storage {
 namespace {
 
 using Json = nlohmann::json;
@@ -506,4 +506,4 @@ Result<Mutation> decode_mutation_payload(const MutationFrameHeader& header,
   });
 }
 
-}  // namespace rune::storage
+}  // namespace wick::storage

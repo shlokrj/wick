@@ -9,20 +9,20 @@
 #include <string>
 #include <vector>
 
-#include "rune/collection.hpp"
-#include "rune/common/checksum.hpp"
-#include "rune/error.hpp"
-#include "rune/metadata.hpp"
-#include "rune/storage/serializer.hpp"
-#include "rune/vector/distance.hpp"
+#include "wick/collection.hpp"
+#include "wick/common/checksum.hpp"
+#include "wick/error.hpp"
+#include "wick/metadata.hpp"
+#include "wick/storage/serializer.hpp"
+#include "wick/vector/distance.hpp"
 
 namespace {
 
-using rune::CollectionConfig;
-using rune::ErrorCode;
-using rune::storage::Mutation;
-using rune::storage::MutationType;
-using rune::vector::DistanceMetric;
+using wick::CollectionConfig;
+using wick::ErrorCode;
+using wick::storage::Mutation;
+using wick::storage::MutationType;
+using wick::vector::DistanceMetric;
 
 constexpr CollectionConfig kConfig{
     .name = "records",
@@ -52,17 +52,17 @@ void append_u64(std::vector<std::byte>& bytes, std::uint64_t value) {
 }
 
 TEST(StorageSerializerTest, EncodesAndValidatesRecordsHeader) {
-  const auto header = rune::storage::encode_records_file_header();
+  const auto header = wick::storage::encode_records_file_header();
 
-  EXPECT_TRUE(rune::storage::validate_records_file_header(header));
-  EXPECT_EQ(header.size(), rune::storage::kRecordsFileHeaderBytes);
+  EXPECT_TRUE(wick::storage::validate_records_file_header(header));
+  EXPECT_EQ(header.size(), wick::storage::kRecordsFileHeaderBytes);
 }
 
 TEST(StorageSerializerTest, RejectsMalformedRecordsHeader) {
-  auto header = rune::storage::encode_records_file_header();
+  auto header = wick::storage::encode_records_file_header();
   header[0] = std::byte{'X'};
 
-  const auto status = rune::storage::validate_records_file_header(header);
+  const auto status = wick::storage::validate_records_file_header(header);
 
   ASSERT_FALSE(status);
   EXPECT_EQ(status.error().code, ErrorCode::kCorruptionDetected);
@@ -82,20 +82,20 @@ TEST(StorageSerializerTest, RoundTripsInsertFrame) {
               {"active", true},
               {"field", std::string("biology")},
               {"score", 9.5},
-              {"tags", rune::MetadataArray{std::string("vision"),
+              {"tags", wick::MetadataArray{std::string("vision"),
                                             std::int64_t{2026}}},
           },
   };
 
-  const auto encoded = rune::storage::encode_mutation_frame(mutation, kConfig);
+  const auto encoded = wick::storage::encode_mutation_frame(mutation, kConfig);
   ASSERT_TRUE(encoded);
-  ASSERT_GT(encoded.value().size(), rune::storage::kMutationFrameHeaderBytes);
-  const auto header = rune::storage::decode_mutation_frame_header(
-      std::span(encoded.value()).first(rune::storage::kMutationFrameHeaderBytes));
+  ASSERT_GT(encoded.value().size(), wick::storage::kMutationFrameHeaderBytes);
+  const auto header = wick::storage::decode_mutation_frame_header(
+      std::span(encoded.value()).first(wick::storage::kMutationFrameHeaderBytes));
   ASSERT_TRUE(header);
-  const auto decoded = rune::storage::decode_mutation_payload(
+  const auto decoded = wick::storage::decode_mutation_payload(
       header.value(),
-      std::span(encoded.value()).subspan(rune::storage::kMutationFrameHeaderBytes), kConfig);
+      std::span(encoded.value()).subspan(wick::storage::kMutationFrameHeaderBytes), kConfig);
 
   ASSERT_TRUE(decoded);
   EXPECT_EQ(decoded.value().type, MutationType::kInsert);
@@ -105,7 +105,7 @@ TEST(StorageSerializerTest, RoundTripsInsertFrame) {
   EXPECT_EQ(decoded.value().created_at, created_at);
   EXPECT_EQ(decoded.value().metadata, mutation.metadata);
   EXPECT_EQ(header.value().format_version,
-            rune::storage::kMutationFrameFormatVersion);
+            wick::storage::kMutationFrameFormatVersion);
 }
 
 TEST(StorageSerializerTest, RoundTripsDeleteFrame) {
@@ -117,14 +117,14 @@ TEST(StorageSerializerTest, RoundTripsDeleteFrame) {
       .metadata = {},
   };
 
-  const auto encoded = rune::storage::encode_mutation_frame(mutation, kConfig);
+  const auto encoded = wick::storage::encode_mutation_frame(mutation, kConfig);
   ASSERT_TRUE(encoded);
-  const auto header = rune::storage::decode_mutation_frame_header(
-      std::span(encoded.value()).first(rune::storage::kMutationFrameHeaderBytes));
+  const auto header = wick::storage::decode_mutation_frame_header(
+      std::span(encoded.value()).first(wick::storage::kMutationFrameHeaderBytes));
   ASSERT_TRUE(header);
-  const auto decoded = rune::storage::decode_mutation_payload(
+  const auto decoded = wick::storage::decode_mutation_payload(
       header.value(),
-      std::span(encoded.value()).subspan(rune::storage::kMutationFrameHeaderBytes), kConfig);
+      std::span(encoded.value()).subspan(wick::storage::kMutationFrameHeaderBytes), kConfig);
 
   ASSERT_TRUE(decoded);
   EXPECT_EQ(decoded.value().type, MutationType::kDelete);
@@ -140,16 +140,16 @@ TEST(StorageSerializerTest, DetectsChecksumCorruption) {
       .sequence = 1,
       .metadata = {},
   };
-  auto encoded = rune::storage::encode_mutation_frame(mutation, kConfig);
+  auto encoded = wick::storage::encode_mutation_frame(mutation, kConfig);
   ASSERT_TRUE(encoded);
   encoded.value().back() ^= std::byte{0x01};
-  const auto header = rune::storage::decode_mutation_frame_header(
-      std::span(encoded.value()).first(rune::storage::kMutationFrameHeaderBytes));
+  const auto header = wick::storage::decode_mutation_frame_header(
+      std::span(encoded.value()).first(wick::storage::kMutationFrameHeaderBytes));
   ASSERT_TRUE(header);
 
-  const auto decoded = rune::storage::decode_mutation_payload(
+  const auto decoded = wick::storage::decode_mutation_payload(
       header.value(),
-      std::span(encoded.value()).subspan(rune::storage::kMutationFrameHeaderBytes), kConfig);
+      std::span(encoded.value()).subspan(wick::storage::kMutationFrameHeaderBytes), kConfig);
 
   ASSERT_FALSE(decoded);
   EXPECT_EQ(decoded.error().code, ErrorCode::kCorruptionDetected);
@@ -164,7 +164,7 @@ TEST(StorageSerializerTest, RejectsDimensionMismatch) {
       .metadata = {},
   };
 
-  const auto encoded = rune::storage::encode_mutation_frame(mutation, kConfig);
+  const auto encoded = wick::storage::encode_mutation_frame(mutation, kConfig);
 
   ASSERT_FALSE(encoded);
   EXPECT_EQ(encoded.error().code, ErrorCode::kDimensionMismatch);
@@ -184,16 +184,16 @@ TEST(StorageSerializerTest, AcceptsLegacyInsertPayloadWithEmptyMetadata) {
   for (const float value : {1.0F, 2.0F, 3.0F}) {
     append_u32(payload, std::bit_cast<std::uint32_t>(value));
   }
-  const rune::storage::MutationFrameHeader header{
-      .format_version = rune::storage::kLegacyMutationFrameFormatVersion,
-      .type = rune::storage::MutationType::kInsert,
+  const wick::storage::MutationFrameHeader header{
+      .format_version = wick::storage::kLegacyMutationFrameFormatVersion,
+      .type = wick::storage::MutationType::kInsert,
       .payload_bytes = static_cast<std::uint32_t>(payload.size()),
-      .payload_checksum = rune::crc32(payload),
+      .payload_checksum = wick::crc32(payload),
       .sequence = 7,
   };
 
   const auto decoded =
-      rune::storage::decode_mutation_payload(header, payload, kConfig);
+      wick::storage::decode_mutation_payload(header, payload, kConfig);
 
   ASSERT_TRUE(decoded);
   EXPECT_EQ(decoded.value().external_id, kId);
@@ -210,20 +210,20 @@ TEST(StorageSerializerTest, AcceptsLegacyMutationFrameHeader) {
       .sequence = 1,
       .metadata = {},
   };
-  auto encoded = rune::storage::encode_mutation_frame(mutation, kConfig);
+  auto encoded = wick::storage::encode_mutation_frame(mutation, kConfig);
   ASSERT_TRUE(encoded);
   encoded.value()[4] =
       static_cast<std::byte>(
-          rune::storage::kLegacyMutationFrameFormatVersion);
+          wick::storage::kLegacyMutationFrameFormatVersion);
   encoded.value()[5] = std::byte{0};
 
-  const auto header = rune::storage::decode_mutation_frame_header(
+  const auto header = wick::storage::decode_mutation_frame_header(
       std::span(encoded.value()).first(
-          rune::storage::kMutationFrameHeaderBytes));
+          wick::storage::kMutationFrameHeaderBytes));
 
   ASSERT_TRUE(header);
   EXPECT_EQ(header.value().format_version,
-            rune::storage::kLegacyMutationFrameFormatVersion);
+            wick::storage::kLegacyMutationFrameFormatVersion);
 }
 
 TEST(StorageSerializerTest, RejectsMalformedMetadataJsonWithValidChecksum) {
@@ -234,20 +234,20 @@ TEST(StorageSerializerTest, RejectsMalformedMetadataJsonWithValidChecksum) {
       .sequence = 1,
       .metadata = {{"field", std::string("biology")}},
   };
-  auto encoded = rune::storage::encode_mutation_frame(mutation, kConfig);
+  auto encoded = wick::storage::encode_mutation_frame(mutation, kConfig);
   ASSERT_TRUE(encoded);
   encoded.value().back() = std::byte{']'};
   const auto payload =
       std::span(encoded.value()).subspan(
-          rune::storage::kMutationFrameHeaderBytes);
-  write_u32(encoded.value(), 12, rune::crc32(payload));
-  const auto header = rune::storage::decode_mutation_frame_header(
+          wick::storage::kMutationFrameHeaderBytes);
+  write_u32(encoded.value(), 12, wick::crc32(payload));
+  const auto header = wick::storage::decode_mutation_frame_header(
       std::span(encoded.value()).first(
-          rune::storage::kMutationFrameHeaderBytes));
+          wick::storage::kMutationFrameHeaderBytes));
   ASSERT_TRUE(header);
 
   const auto decoded =
-      rune::storage::decode_mutation_payload(header.value(), payload, kConfig);
+      wick::storage::decode_mutation_payload(header.value(), payload, kConfig);
 
   ASSERT_FALSE(decoded);
   EXPECT_EQ(decoded.error().code, ErrorCode::kCorruptionDetected);

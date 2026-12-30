@@ -39,7 +39,7 @@ DEFAULT_PAGE_SIZE = 1_000
 MAX_RESULTS_PER_QUERY = 30_000
 MAX_RECORDS_PER_CATEGORY = 10_000
 MIN_REQUEST_INTERVAL_SECONDS = 3.0
-USER_AGENT = "rune-paper-search/0.1 (https://github.com/shlokrj/rune)"
+USER_AGENT = "wick-paper-search/0.1 (https://github.com/shlokrj/wick)"
 
 ATOM_NAMESPACE = "http://www.w3.org/2005/Atom"
 ARXIV_NAMESPACE = "http://arxiv.org/schemas/atom"
@@ -338,7 +338,7 @@ def positive_integer(value: str) -> int:
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Harvest public arXiv metadata for Rune's paper-search demo."
+        description="Harvest public arXiv metadata for wick's paper-search demo."
     )
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
     parser.add_argument("--catalog", type=Path, default=DEFAULT_CATALOG)

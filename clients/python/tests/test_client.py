@@ -8,7 +8,7 @@ import httpx
 import numpy as np
 import pytest
 
-from rune_client import (
+from wick_client import (
     BatchInsertError,
     CollectionAlreadyExistsError,
     CollectionNotFoundError,
@@ -16,14 +16,14 @@ from rune_client import (
     Filter,
     RecordInput,
     RecordNotFoundError,
-    RuneAPIError,
-    RuneClient,
-    RuneConnectionError,
-    RuneInputError,
-    RuneProtocolError,
-    RuneServerError,
-    RuneTimeoutError,
-    RuneValidationError,
+    WickAPIError,
+    WickClient,
+    WickConnectionError,
+    WickInputError,
+    WickProtocolError,
+    WickServerError,
+    WickTimeoutError,
+    WickValidationError,
 )
 
 _COLLECTION = {
@@ -123,7 +123,7 @@ def test_client_performs_all_primary_operations_with_exact_payloads() -> None:
         raise AssertionError(f"unexpected request: {request.method} {path}")
 
     transport = httpx.MockTransport(handler)
-    with RuneClient("http://rune.test", transport=transport) as client:
+    with WickClient("http://wick.test", transport=transport) as client:
         assert client.health().version == "0.1.0-dev"
         status = client.status()
         assert status.persistent is True
@@ -197,14 +197,14 @@ def test_client_performs_all_primary_operations_with_exact_payloads() -> None:
         (404, "RECORD_NOT_FOUND", RecordNotFoundError),
         (409, "COLLECTION_ALREADY_EXISTS", CollectionAlreadyExistsError),
         (409, "DUPLICATE_ID", DuplicateIdError),
-        (422, "DIMENSION_MISMATCH", RuneValidationError),
-        (500, "STORAGE_ERROR", RuneServerError),
+        (422, "DIMENSION_MISMATCH", WickValidationError),
+        (500, "STORAGE_ERROR", WickServerError),
     ],
 )
 def test_client_maps_structured_server_errors(
     status: int,
     code: str,
-    error_type: type[RuneAPIError],
+    error_type: type[WickAPIError],
 ) -> None:
     def handler(_: httpx.Request) -> httpx.Response:
         return httpx.Response(
@@ -213,8 +213,8 @@ def test_client_maps_structured_server_errors(
         )
 
     with (
-        RuneClient(
-            "http://rune.test",
+        WickClient(
+            "http://wick.test",
             transport=httpx.MockTransport(handler),
         ) as client,
         pytest.raises(error_type) as captured,
@@ -238,11 +238,11 @@ def test_client_rejects_malformed_or_unexpected_responses(
     handler: Callable[[httpx.Request], httpx.Response],
 ) -> None:
     with (
-        RuneClient(
-            "http://rune.test",
+        WickClient(
+            "http://wick.test",
             transport=httpx.MockTransport(handler),
         ) as client,
-        pytest.raises(RuneProtocolError),
+        pytest.raises(WickProtocolError),
     ):
         client.health()
 
@@ -255,19 +255,19 @@ def test_client_maps_timeout_and_connection_errors() -> None:
         raise httpx.ConnectError("offline", request=request)
 
     with (
-        RuneClient(
-            "http://rune.test",
+        WickClient(
+            "http://wick.test",
             transport=httpx.MockTransport(timeout),
         ) as client,
-        pytest.raises(RuneTimeoutError),
+        pytest.raises(WickTimeoutError),
     ):
         client.health()
     with (
-        RuneClient(
-            "http://rune.test",
+        WickClient(
+            "http://wick.test",
             transport=httpx.MockTransport(connection),
         ) as client,
-        pytest.raises(RuneConnectionError),
+        pytest.raises(WickConnectionError),
     ):
         client.health()
 
@@ -280,38 +280,38 @@ def test_invalid_inputs_fail_before_network_io() -> None:
         requests += 1
         return httpx.Response(500)
 
-    with RuneClient(
-        "http://rune.test",
+    with WickClient(
+        "http://wick.test",
         transport=httpx.MockTransport(handler),
     ) as client:
-        with pytest.raises(RuneInputError):
+        with pytest.raises(WickInputError):
             client.insert(
                 collection="papers",
                 record_id="bad\nid",
                 vector=[1.0],
             )
-        with pytest.raises(RuneInputError):
+        with pytest.raises(WickInputError):
             client.insert(
                 collection="papers",
                 record_id="bad/id",
                 vector=[1.0],
             )
-        with pytest.raises(RuneInputError):
+        with pytest.raises(WickInputError):
             client.insert(
                 collection="papers",
                 record_id="id",
                 vector=np.ones((2, 2)),
             )
-        with pytest.raises(RuneInputError):
+        with pytest.raises(WickInputError):
             client.insert(
                 collection="papers",
                 record_id="id",
                 vector=[1.0],
                 metadata={"nested": {"invalid": True}},
             )
-        with pytest.raises(RuneInputError):
+        with pytest.raises(WickInputError):
             client.search(collection="papers", vector=[1.0], top_k=0)
-        with pytest.raises(RuneInputError):
+        with pytest.raises(WickInputError):
             client.get_collection("Uppercase")
     assert requests == 0
 
@@ -344,8 +344,8 @@ def test_batch_insert_reports_partial_progress_and_prevalidates_duplicates() -> 
         RecordInput(id="duplicate", vector=[0.0, 1.0]),
         RecordInput(id="never-sent", vector=[1.0, 1.0]),
     ]
-    with RuneClient(
-        "http://rune.test",
+    with WickClient(
+        "http://wick.test",
         transport=httpx.MockTransport(handler),
     ) as client:
         with pytest.raises(BatchInsertError) as captured:
@@ -354,7 +354,7 @@ def test_batch_insert_reports_partial_progress_and_prevalidates_duplicates() -> 
         assert isinstance(captured.value.cause, DuplicateIdError)
         assert inserted_ids == ["first"]
 
-        with pytest.raises(RuneInputError, match="unique"):
+        with pytest.raises(WickInputError, match="unique"):
             client.insert_many(
                 collection="papers",
                 records=[
@@ -387,8 +387,8 @@ def test_bulk_insert_uses_one_bounded_request() -> None:
         RecordInput(id="first", vector=[1.0, 0.0]),
         RecordInput(id="second", vector=[0.0, 1.0]),
     ]
-    with RuneClient(
-        "http://rune.test",
+    with WickClient(
+        "http://wick.test",
         transport=httpx.MockTransport(handler),
     ) as client:
         inserted = client.insert_batch(collection="papers", records=records)

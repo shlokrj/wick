@@ -1,4 +1,4 @@
-#include "rune/index/hnsw_index.hpp"
+#include "wick/index/hnsw_index.hpp"
 
 #include <algorithm>
 #include <cassert>
@@ -12,16 +12,16 @@
 #include <utility>
 #include <vector>
 
-#include "rune/error.hpp"
-#include "rune/index/index_config.hpp"
-#include "rune/index/vector_index.hpp"
-#include "rune/metadata.hpp"
-#include "rune/record.hpp"
-#include "rune/result.hpp"
-#include "rune/types.hpp"
-#include "rune/vector/distance.hpp"
+#include "wick/error.hpp"
+#include "wick/index/index_config.hpp"
+#include "wick/index/vector_index.hpp"
+#include "wick/metadata.hpp"
+#include "wick/record.hpp"
+#include "wick/result.hpp"
+#include "wick/types.hpp"
+#include "wick/vector/distance.hpp"
 
-namespace rune::index {
+namespace wick::index {
 namespace {
 
 struct NearestFirst {
@@ -69,16 +69,23 @@ double HnswIndex::distance(std::span<const float> query, InternalId id,
 
 IndexCandidate HnswIndex::greedy_search(
     std::span<const float> query, InternalId entry, std::size_t level,
-    std::span<const Record> records) const {
+    std::span<const Record> records, SearchTrace* trace) const {
   IndexCandidate current{
       .internal_id = entry,
       .distance = distance(query, entry, records),
   };
+  if (trace != nullptr) {
+    trace->add({.internal_id = entry,
+                .from = entry,
+                .level = level,
+                .distance = current.distance});
+  }
 
   bool improved = true;
   while (improved) {
     improved = false;
-    const auto index = record_index(current.internal_id);
+    const InternalId expanded = current.internal_id;
+    const auto index = record_index(expanded);
     assert(index < nodes_.size());
     if (nodes_[index].neighbors.size() <= level) {
       break;
@@ -88,6 +95,12 @@ IndexCandidate HnswIndex::greedy_search(
           .internal_id = neighbor,
           .distance = distance(query, neighbor, records),
       };
+      if (trace != nullptr) {
+        trace->add({.internal_id = neighbor,
+                    .from = expanded,
+                    .level = level,
+                    .distance = candidate.distance});
+      }
       if (is_better(candidate, current)) {
         current = candidate;
         improved = true;
@@ -99,7 +112,8 @@ IndexCandidate HnswIndex::greedy_search(
 
 std::vector<IndexCandidate> HnswIndex::search_layer(
     std::span<const float> query, InternalId entry, std::size_t ef,
-    std::size_t level, std::span<const Record> records) const {
+    std::size_t level, std::span<const Record> records,
+    SearchTrace* trace) const {
   if (nodes_.empty() || ef == 0) {
     return {};
   }
@@ -117,6 +131,12 @@ std::vector<IndexCandidate> HnswIndex::search_layer(
       .internal_id = entry,
       .distance = distance(query, entry, records),
   };
+  if (trace != nullptr) {
+    trace->add({.internal_id = entry,
+                .from = entry,
+                .level = level,
+                .distance = initial.distance});
+  }
   candidates.push(initial);
   nearest.push(initial);
   visited.insert(entry.value);
@@ -143,6 +163,12 @@ std::vector<IndexCandidate> HnswIndex::search_layer(
           .internal_id = neighbor,
           .distance = distance(query, neighbor, records),
       };
+      if (trace != nullptr) {
+        trace->add({.internal_id = neighbor,
+                    .from = current.internal_id,
+                    .level = level,
+                    .distance = candidate.distance});
+      }
       if (nearest.size() < ef || is_better(candidate, nearest.top())) {
         candidates.push(candidate);
         nearest.push(candidate);
@@ -348,9 +374,15 @@ Result<std::vector<IndexCandidate>> HnswIndex::search(
          "HNSW graph is not aligned with record storage"});
   }
 
+  if (options.trace != nullptr) {
+    *options.trace = SearchTrace{};
+    options.trace->recorded = true;
+  }
+
   InternalId current = *entry_point_;
   for (std::size_t level = max_level_; level > 0; --level) {
-    current = greedy_search(query, current, level, records).internal_id;
+    current = greedy_search(query, current, level, records, options.trace)
+                  .internal_id;
   }
 
   const std::size_t configured_ef =
@@ -359,7 +391,7 @@ Result<std::vector<IndexCandidate>> HnswIndex::search(
       std::min(nodes_.size(), std::max(top_k, configured_ef));
   while (true) {
     const auto candidates =
-        search_layer(query, current, breadth, 0, records);
+        search_layer(query, current, breadth, 0, records, options.trace);
     std::vector<IndexCandidate> results;
     results.reserve(std::min(top_k, candidates.size()));
     for (const auto& candidate : candidates) {
@@ -412,4 +444,4 @@ bool HnswIndex::is_deleted(InternalId id) const noexcept {
   return index < nodes_.size() && nodes_[index].deleted;
 }
 
-}  // namespace rune::index
+}  // namespace wick::index

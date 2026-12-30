@@ -6,12 +6,12 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-COPY clients/python /tmp/rune-client
+COPY clients/python /tmp/wick-client
 COPY examples/paper_search/pyproject.toml ./
 COPY examples/paper_search/embedding_service ./embedding_service
 COPY examples/paper_search/ingestion ./ingestion
 
-RUN python -m pip install --no-cache-dir /tmp/rune-client ".[model]" \
+RUN python -m pip install --no-cache-dir /tmp/wick-client ".[model]" \
     && useradd --create-home --uid 10001 app \
     && install -d -o app -g app /models
 

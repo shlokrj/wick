@@ -1,4 +1,4 @@
-"""Text embedding service for the Rune paper-search demo."""
+"""Text embedding service for the wick paper-search demo."""
 
 from embedding_service.app import app, create_app
 

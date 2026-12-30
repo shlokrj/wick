@@ -6,17 +6,17 @@ import uuid
 import numpy as np
 import pytest
 
-from rune_client import Filter, RecordInput, RecordNotFoundError, RuneClient
+from wick_client import Filter, RecordInput, RecordNotFoundError, WickClient
 
 
 @pytest.mark.integration
-def test_primary_workflow_against_running_rune() -> None:
-    base_url = os.getenv("RUNE_TEST_URL")
+def test_primary_workflow_against_running_wick() -> None:
+    base_url = os.getenv("WICK_TEST_URL")
     if base_url is None:
-        pytest.skip("RUNE_TEST_URL is not set")
+        pytest.skip("WICK_TEST_URL is not set")
 
     collection = f"python-{uuid.uuid4().hex[:12]}"
-    with RuneClient(base_url) as client:
+    with WickClient(base_url) as client:
         assert client.health().status == "ok"
         client.create_collection(
             name=collection,

@@ -15,12 +15,12 @@
 #include <utility>
 #include <vector>
 
-#include "rune/api/http_server.hpp"
-#include "rune/collection.hpp"
-#include "rune/error.hpp"
-#include "rune/service/rune_service.hpp"
-#include "rune/version.hpp"
-#include "rune/vector/distance.hpp"
+#include "wick/api/http_server.hpp"
+#include "wick/collection.hpp"
+#include "wick/error.hpp"
+#include "wick/service/wick_service.hpp"
+#include "wick/version.hpp"
+#include "wick/vector/distance.hpp"
 
 namespace {
 
@@ -30,8 +30,8 @@ void request_shutdown(int signal) {
   shutdown_signal = signal;
 }
 
-int report_error(const rune::Error& error) {
-  std::cerr << rune::to_string(error.code) << ": " << error.message << '\n';
+int report_error(const wick::Error& error) {
+  std::cerr << wick::to_string(error.code) << ": " << error.message << '\n';
   return EXIT_FAILURE;
 }
 
@@ -41,8 +41,8 @@ struct DemoRecord {
 };
 
 int run_demo() {
-  auto created = rune::Collection::create(
-      {.name = "demo", .dimensions = 3, .metric = rune::vector::DistanceMetric::kCosine});
+  auto created = wick::Collection::create(
+      {.name = "demo", .dimensions = 3, .metric = wick::vector::DistanceMetric::kCosine});
   if (!created) {
     return report_error(created.error());
   }
@@ -67,7 +67,7 @@ int run_demo() {
     return report_error(searched.error());
   }
 
-  std::cout << "rune " << rune::kVersion << " exact cosine search\n";
+  std::cout << "wick " << wick::kVersion << " exact cosine search\n";
   for (const auto& result : searched.value()) {
     std::cout << result.external_id << " distance=" << std::fixed << std::setprecision(6)
               << result.distance << '\n';
@@ -101,7 +101,7 @@ bool parse_port(std::string_view value, int& port) {
 int run_server(int argument_count, char** arguments) {
   std::string host = "127.0.0.1";
   int port = 8080;
-  std::filesystem::path data_directory = "rune-data";
+  std::filesystem::path data_directory = "wick-data";
 
   for (int index = 2; index < argument_count; ++index) {
     const std::string_view argument = arguments[index];
@@ -129,11 +129,11 @@ int run_server(int argument_count, char** arguments) {
     return EXIT_FAILURE;
   }
 
-  auto opened = rune::RuneService::open(data_directory);
+  auto opened = wick::WickService::open(data_directory);
   if (!opened) {
     return report_error(opened.error());
   }
-  rune::api::HttpServer server(*opened.value());
+  wick::api::HttpServer server(*opened.value());
   if (!server.bind_to_port(host, port)) {
     std::cerr << "failed to bind " << host << ':' << port << '\n';
     return EXIT_FAILURE;
@@ -150,7 +150,7 @@ int run_server(int argument_count, char** arguments) {
     listener_succeeded.store(server.listen_after_bind(), std::memory_order_release);
     listener_finished.store(true, std::memory_order_release);
   });
-  std::cout << "rune " << rune::kVersion << " listening on http://" << host << ':' << port << '\n';
+  std::cout << "wick " << wick::kVersion << " listening on http://" << host << ':' << port << '\n';
   std::cout << "persistent data: " << data_directory << '\n';
 
   while (shutdown_signal == 0 &&
@@ -177,7 +177,7 @@ int run_server(int argument_count, char** arguments) {
 }
 
 struct MaintenanceOptions {
-  std::filesystem::path data_directory{"rune-data"};
+  std::filesystem::path data_directory{"wick-data"};
   std::optional<std::string> collection;
 };
 
@@ -207,23 +207,23 @@ bool parse_maintenance_options(int argument_count, char** arguments,
   return true;
 }
 
-rune::Result<std::vector<std::string>> maintenance_targets(
-    rune::RuneService& service,
+wick::Result<std::vector<std::string>> maintenance_targets(
+    wick::WickService& service,
     const std::optional<std::string>& requested) {
   if (requested.has_value()) {
     auto collection = service.get_collection(*requested);
     if (!collection) {
-      return rune::Result<std::vector<std::string>>::failure(
+      return wick::Result<std::vector<std::string>>::failure(
           collection.error());
     }
-    return rune::Result<std::vector<std::string>>::success(
+    return wick::Result<std::vector<std::string>>::success(
         {*requested});
   }
   std::vector<std::string> names;
   for (const auto& collection : service.list_collections()) {
     names.push_back(collection.config.name);
   }
-  return rune::Result<std::vector<std::string>>::success(
+  return wick::Result<std::vector<std::string>>::success(
       std::move(names));
 }
 
@@ -232,7 +232,7 @@ int run_stats(int argument_count, char** arguments) {
   if (!parse_maintenance_options(argument_count, arguments, options)) {
     return EXIT_FAILURE;
   }
-  auto opened = rune::RuneService::open(options.data_directory);
+  auto opened = wick::WickService::open(options.data_directory);
   if (!opened) {
     return report_error(opened.error());
   }
@@ -268,7 +268,7 @@ int run_compaction(int argument_count, char** arguments) {
   if (!parse_maintenance_options(argument_count, arguments, options)) {
     return EXIT_FAILURE;
   }
-  auto opened = rune::RuneService::open(options.data_directory);
+  auto opened = wick::WickService::open(options.data_directory);
   if (!opened) {
     return report_error(opened.error());
   }

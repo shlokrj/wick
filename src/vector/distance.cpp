@@ -1,13 +1,13 @@
-#include "rune/vector/distance.hpp"
+#include "wick/vector/distance.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <string>
 
-#include "rune/vector/validation.hpp"
+#include "wick/vector/validation.hpp"
 
-namespace rune::vector {
+namespace wick::vector {
 namespace {
 
 double dot_product(std::span<const float> left, std::span<const float> right) noexcept {
@@ -63,4 +63,4 @@ double distance_unchecked(std::span<const float> left, std::span<const float> ri
   return 0.0;
 }
 
-}  // namespace rune::vector
+}  // namespace wick::vector
