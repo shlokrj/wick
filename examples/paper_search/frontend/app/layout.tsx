@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Funnel_Display, Funnel_Sans, Geist_Mono } from "next/font/google";
 
+import { Sky } from "@/components/sky";
 import { TopBar } from "@/components/top-bar";
 
 import "./globals.css";
@@ -37,6 +38,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
     >
       <body>
         <script dangerouslySetInnerHTML={{ __html: pickTheme }} />
+        <Sky />
         <TopBar />
         {children}
         <footer>

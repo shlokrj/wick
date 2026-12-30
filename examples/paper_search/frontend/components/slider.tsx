@@ -1,8 +1,9 @@
 "use client";
 
-import type { CSSProperties } from "react";
+import { useRef } from "react";
 
 import { Glass } from "./glass";
+import { useGlide } from "./use-glide";
 
 type SliderProps = {
   label: string;
@@ -23,13 +24,15 @@ export function Slider({
   onChange,
   ends,
 }: SliderProps) {
+  const body = useRef<HTMLSpanElement>(null);
+  useGlide(body, value / max, 700, 42);
   return (
     <label className="slider">
       <span className="slider-head">
         <span>{label}</span>
         <output>{valueText}</output>
       </span>
-      <span className="slider-body" style={{ "--at": value / max } as CSSProperties}>
+      <span ref={body} className="slider-body">
         <input
           type="range"
           min={0}

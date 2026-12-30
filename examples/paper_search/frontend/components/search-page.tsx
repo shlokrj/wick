@@ -1,16 +1,19 @@
 "use client";
 
-import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { Ask } from "@/components/ask";
 import { Choice } from "@/components/choice";
+import { Flow } from "@/components/flow";
+import { GoLink } from "@/components/go-link";
 import { Paper } from "@/components/paper";
-import { Sky } from "@/components/sky";
 import { fieldName } from "@/lib/fields";
 import type { SceneView } from "@/lib/scene";
 import { RESULT_COUNTS } from "@/lib/search-state";
+import { prefersStill } from "@/lib/spring";
+import { useSetStage } from "@/lib/stage";
+import { useCarry, useReorder } from "@/lib/use-carry";
 import { useSearch } from "@/lib/use-search";
 
 const EXAMPLES = [
@@ -21,7 +24,7 @@ const EXAMPLES = [
 const MOST = Math.max(...RESULT_COUNTS);
 
 const HOME: SceneView = {
-  shiftX: 0.42, shiftY: 0, zoom: 1.2, pitch: 0.35, split: 0, light: 1, path: 0,
+  shiftX: 0.42, shiftY: 0, zoom: 1.2, pitch: 0.35, split: 0, light: 1, path: 0, anchor: 0,
 };
 const HOME_SMALL: SceneView = { ...HOME, shiftX: 0, shiftY: 0.5, zoom: 1.05 };
 const FOUND: SceneView = { ...HOME, shiftX: 0.48, light: 0.55, path: 1 };
@@ -41,6 +44,17 @@ export function SearchPage() {
     attempt,
   );
 
+  useSetStage(
+    asked ? FOUND : HOME,
+    asked ? FOUND_SMALL : HOME_SMALL,
+    asked ? response : null,
+    asked ? hovered : null,
+  );
+  const main = useRef<HTMLElement>(null);
+  const list = useRef<HTMLOListElement>(null);
+  useCarry(main, asked);
+  const turns = useReorder(list, response?.results.map(({ id }) => id) ?? []);
+
   useEffect(() => {
     document.title = asked ? `${query} | wick` : "wick";
   }, [asked, query]);
@@ -51,7 +65,7 @@ export function SearchPage() {
       return;
     }
     window.history.pushState(null, "", `?${new URLSearchParams({ q: next })}`);
-    window.scrollTo(0, 0);
+    window.scrollTo({ top: 0, behavior: prefersStill() ? "auto" : "smooth" });
   }
 
   function change(name: string, value: string) {
@@ -72,18 +86,14 @@ export function SearchPage() {
   const count = response?.results.length ?? 0;
 
   return (
-    <main className={asked ? "found" : "home"}>
-      <Sky
-        className="sky"
-        view={asked ? FOUND : HOME}
-        small={asked ? FOUND_SMALL : HOME_SMALL}
-        response={asked ? response : null}
-        hovered={hovered}
-      />
-      <h1 className={asked ? "unseen" : undefined}>
-        <span className="line">Search by</span> <span className="line">meaning.</span>
-      </h1>
-      {asked ? null : <p className="lede">Find the research papers closest to your idea.</p>}
+    <main ref={main} className={asked ? "found" : "home"}>
+      {asked ? <h1 className="unseen">Results for {query}</h1> : null}
+      <div className="passing" data-away={asked || undefined} inert={asked}>
+        <h1>
+          <span className="line">Search by</span> <span className="line">meaning.</span>
+        </h1>
+        <p className="lede">Find the research papers closest to your idea.</p>
+      </div>
       <Ask query={query} onAsk={ask} />
 
       {asked ? (
@@ -119,15 +129,19 @@ export function SearchPage() {
             {response && count === 0 ? (
               <p className="problem">No papers match. Clear the filters or use broader words.</p>
             ) : null}
-            <ol>
-              {response?.results.map((result) => (
-                <Paper
-                  key={result.id}
-                  result={result}
-                  onPoint={(on) => setHovered(on ? (result.internalId ?? null) : null)}
-                />
-              ))}
-            </ol>
+            <div className="rows">
+              <Flow watch={response} />
+              <ol ref={list}>
+                {response?.results.map((result) => (
+                  <Paper
+                    key={result.id}
+                    result={result}
+                    turn={turns.get(result.id) ?? 0}
+                    onPoint={(on) => setHovered(on ? (result.internalId ?? null) : null)}
+                  />
+                ))}
+              </ol>
+            </div>
           </div>
           {response && !saved ? (
             <div className="found-more">
@@ -136,19 +150,21 @@ export function SearchPage() {
                   Show more
                 </button>
               ) : null}
-              <Link href={`/how${address}`}>How it found these</Link>
+              <GoLink href={`/how${address}`}>How it found these</GoLink>
             </div>
           ) : null}
         </section>
-      ) : (
-        <ul className="examples" aria-label="Example searches">
+      ) : null}
+      <div className="examples passing" data-away={asked || undefined} inert={asked}>
+        <Flow />
+        <ul aria-label="Example searches">
           {EXAMPLES.map((example) => (
             <li key={example}>
-              <button type="button" onClick={() => ask(example)}>{example}</button>
+              <button type="button" data-flow onClick={() => ask(example)}>{example}</button>
             </li>
           ))}
         </ul>
-      )}
+      </div>
     </main>
   );
 }

@@ -4,6 +4,7 @@ import { useRef, useState, type KeyboardEvent } from "react";
 
 import { CopyButton } from "./copy-button";
 import { Glass } from "./glass";
+import { useGlide } from "./use-glide";
 
 const TABS = ["Python", "curl"] as const;
 
@@ -11,6 +12,8 @@ const TABS = ["Python", "curl"] as const;
 export function UseIt({ query, topK, depth }: { query: string; topK: number; depth: number }) {
   const [at, setAt] = useState(0);
   const tabs = useRef<(HTMLButtonElement | null)[]>([]);
+  const list = useRef<HTMLDivElement>(null);
+  useGlide(list, at);
   const code = [python(query, topK, depth), curl(query, topK, depth)];
 
   function move(event: KeyboardEvent) {
@@ -25,7 +28,7 @@ export function UseIt({ query, topK, depth }: { query: string; topK: number; dep
   return (
     <div className="use">
       <div className="use-tools">
-        <div className="tabs" role="tablist" aria-label="Language" data-at={at} onKeyDown={move}>
+        <div ref={list} className="tabs" role="tablist" aria-label="Language" onKeyDown={move}>
           {TABS.map((name, index) => (
             <button
               key={name}

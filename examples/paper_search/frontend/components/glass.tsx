@@ -10,6 +10,8 @@ import {
   type ReactNode,
 } from "react";
 
+import { createLoop, prefersStill, Spring } from "@/lib/spring";
+
 type GlassProps = {
   children?: ReactNode;
   className?: string;
@@ -23,7 +25,25 @@ type GlassProps = {
   blur?: number;
   /** Bend each color separately. Turn off over see-through surfaces. */
   fringe?: boolean;
+  /** Drawn by the canvas as liquid. For glass that floats over the papers. */
+  liquid?: boolean;
 };
+
+const lit = new Set<HTMLElement>();
+let lightFrame = 0;
+
+/** One light follows the pointer and catches the rim of every piece of glass. */
+function light(event: PointerEvent) {
+  const { clientX, clientY } = event;
+  cancelAnimationFrame(lightFrame);
+  lightFrame = requestAnimationFrame(() => {
+    const boxes = [...lit].map((element) => [element, element.getBoundingClientRect()] as const);
+    for (const [element, box] of boxes) {
+      element.style.setProperty("--light-x", `${clientX - box.left}px`);
+      element.style.setProperty("--light-y", `${clientY - box.top}px`);
+    }
+  });
+}
 
 const never = () => () => {};
 // Only Chromium can run an SVG filter on what is behind an element.
@@ -39,6 +59,7 @@ export function Glass({
   bend = 46,
   blur = 2,
   fringe = true,
+  liquid = false,
 }: GlassProps) {
   const id = `glass-${useId().replace(/[^a-z0-9]/gi, "")}`;
   const ref = useRef<HTMLDivElement>(null);
@@ -61,12 +82,55 @@ export function Glass({
     return () => observer.disconnect();
   }, [bends, radius, bezel]);
 
-  const filter = lens ? `url(#${id})` : undefined;
+  useEffect(() => {
+    const element = ref.current;
+    if (!element) {
+      return;
+    }
+    if (lit.size === 0) {
+      window.addEventListener("pointermove", light, { passive: true });
+    }
+    lit.add(element);
+    return () => {
+      lit.delete(element);
+      if (lit.size === 0) {
+        window.removeEventListener("pointermove", light);
+      }
+    };
+  }, []);
+
+  // A touch sends a wobble through the glass: the edge bends more, then settles.
+  useEffect(() => {
+    const element = ref.current;
+    if (!element || !lens || prefersStill()) {
+      return;
+    }
+    const wobble = new Spring(1, 260, 11);
+    const loop = createLoop((seconds) => {
+      const moving = wobble.step(seconds, 0.004);
+      element.querySelectorAll(":scope > .glass-lens feDisplacementMap").forEach((map, index) => {
+        map.setAttribute("scale", String(bend * (1 + index * 0.09) * wobble.value));
+      });
+      return moving;
+    });
+    function press() {
+      wobble.velocity += 13;
+      loop.wake();
+    }
+    element.addEventListener("pointerdown", press);
+    element.addEventListener("focusin", press);
+    return () => {
+      loop.stop();
+      element.removeEventListener("pointerdown", press);
+      element.removeEventListener("focusin", press);
+    };
+  }, [lens, bend]);
+
   return (
     <div
       ref={ref}
-      className={`glass ${className}`}
-      style={{ ...style, borderRadius: radius, ...(filter ? { backdropFilter: filter } : {}) }}
+      className={`glass ${liquid ? "lens " : ""}${className}`}
+      style={{ ...style, borderRadius: radius, ...(lens ? { "--bend": `url(#${id})` } : {}) } as CSSProperties}
     >
       {lens ? (
         <svg className="glass-lens" aria-hidden="true">

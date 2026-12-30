@@ -1,13 +1,18 @@
 "use client";
 
+import type { CSSProperties } from "react";
+
 import { fieldColor, fieldName } from "@/lib/fields";
 import type { SearchResult } from "@/lib/hosted-demo";
 
 export function Paper({
   result,
+  turn,
   onPoint,
 }: {
   result: SearchResult;
+  /** Its turn among the papers arriving together. */
+  turn: number;
   onPoint: (on: boolean) => void;
 }) {
   const { title, abstract, authors, field, url } = result.metadata;
@@ -15,6 +20,9 @@ export function Paper({
     authors.length > 3 ? `${authors.slice(0, 2).join(", ")} and others` : authors.join(", ");
   return (
     <li
+      data-flow
+      data-id={result.id}
+      style={{ "--turn": turn } as CSSProperties}
       onPointerEnter={() => onPoint(true)}
       onPointerLeave={() => onPoint(false)}
       onFocus={() => onPoint(true)}

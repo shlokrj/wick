@@ -1,8 +1,11 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
+import { useRef, useSyncExternalStore } from "react";
+
+import { prefersStill } from "@/lib/spring";
 
 import { Glass } from "./glass";
+import { useGlide } from "./use-glide";
 
 export const THEME_KEY = "wick.theme";
 export type Theme = "dark" | "light";
@@ -23,7 +26,10 @@ export function useTheme(): Theme {
 
 export function ThemeSwitch() {
   const theme = useTheme();
-  function flip() {
+  const button = useRef<HTMLButtonElement>(null);
+  useGlide(button, theme === "light" ? 1 : 0);
+
+  function apply() {
     const next: Theme = theme === "dark" ? "light" : "dark";
     document.documentElement.dataset.theme = next;
     document
@@ -35,8 +41,34 @@ export function ThemeSwitch() {
       // Private windows may refuse storage. The switch still works.
     }
   }
+
+  /** The new theme spreads out from the switch. */
+  function flip() {
+    if (!document.startViewTransition || prefersStill()) {
+      apply();
+      return;
+    }
+    const box = button.current!.getBoundingClientRect();
+    const x = box.left + box.width / 2;
+    const y = box.top + box.height / 2;
+    const reach = Math.hypot(Math.max(x, window.innerWidth - x), Math.max(y, window.innerHeight - y));
+    document.startViewTransition(apply).ready.then(
+      () =>
+        document.documentElement.animate(
+          { clipPath: [`circle(0 at ${x}px ${y}px)`, `circle(${reach}px at ${x}px ${y}px)`] },
+          {
+            duration: 650,
+            easing: "cubic-bezier(0.4, 0, 0.1, 1)",
+            pseudoElement: "::view-transition-new(root)",
+          },
+        ),
+      () => {}, // Skipped, for example in a hidden tab. The theme has still changed.
+    );
+  }
+
   return (
     <button
+      ref={button}
       type="button"
       role="switch"
       aria-checked={theme === "light"}

@@ -1,4 +1,6 @@
 import { fieldColor } from "./fields";
+import { buildProgram, type Program } from "./gl";
+import { Liquid } from "./liquid";
 import { MAP_STRIDE, mapPosition, type PaperMap } from "./paper-map";
 import type { PathSegment } from "./search-path";
 
@@ -14,6 +16,8 @@ export type SceneView = {
   light: number;
   /** How strongly the search path shows. */
   path: number;
+  /** 0 stays put on screen, 1 scrolls with the page. */
+  anchor: number;
 };
 
 const START: SceneView = {
@@ -24,7 +28,11 @@ const START: SceneView = {
   split: 0,
   light: 0,
   path: 0,
+  anchor: 0,
 };
+const NAMES = Object.keys(START) as (keyof SceneView)[];
+/** How long the cloud keeps drifting after the last sign of a visitor. */
+const DRIFT_MS = 20_000;
 
 const PLACE = `
 uniform float uSplit, uYaw, uPitch, uZoom, uAspect, uLayers;
@@ -32,7 +40,9 @@ uniform vec2 uShift;
 vec3 inView(vec3 p, float layer) {
   float gap = 2.1 / max(uLayers - 1.0, 1.0);
   vec3 stacked = vec3(p.x * 1.15, (layer - (uLayers - 1.0) * 0.5) * gap + p.z * 0.03, p.y * 1.15);
-  vec3 q = mix(p, stacked, uSplit);
+  // The top layers lift away first and the rest follow.
+  float turn = clamp(uSplit * 1.5 - (uLayers - 1.0 - layer) * 0.1, 0.0, 1.0);
+  vec3 q = mix(p, stacked, turn * turn * (3.0 - 2.0 * turn));
   float c = cos(uYaw), s = sin(uYaw);
   q = vec3(c * q.x + s * q.z, q.y, c * q.z - s * q.x);
   c = cos(uPitch); s = sin(uPitch);
@@ -49,7 +59,8 @@ precision highp float;
 layout(location=0) in vec3 aAt;
 layout(location=1) in vec2 aKind;
 uniform vec3 uColors[48];
-uniform float uGrow, uScale, uLight;
+uniform float uGrow, uScale, uLight, uGlow;
+uniform vec2 uPointer, uWave;
 out vec4 vColor;
 ${PLACE}
 void main() {
@@ -60,7 +71,14 @@ void main() {
   gl_PointSize = uScale * near * near * mix(1.0, 1.0 + aKind.y * 0.9, uSplit);
   float shown = upper * uSplit + (1.0 - upper);
   float fade = mix(1.0, mix(0.6, 1.0, upper), uSplit);
-  vColor = vec4(uColors[int(aKind.x)], uLight * shown * fade * clamp(near * near * 0.62, 0.2, 1.0));
+  // Papers never move for the pointer. They light up near it, and as a search rings out.
+  vec2 square = vec2(uAspect, 1.0);
+  vec2 spot = gl_Position.xy / gl_Position.w;
+  vec2 away = (spot - uPointer) * square;
+  float lit = exp(-dot(away, away) * 30.0) * uGlow;
+  lit += exp(-pow((length((spot - uShift) * square) - uWave.x) * 7.0, 2.0)) * uWave.y;
+  gl_PointSize *= 1.0 + lit * 0.14;
+  vColor = vec4(uColors[int(aKind.x)], uLight * shown * fade * clamp(near * near * 0.62, 0.2, 1.0) * (1.0 + lit * 0.55));
 }`;
 
 const POINT_FRAGMENT = `#version 300 es
@@ -135,13 +153,13 @@ void main() {
   color = vec4(uInk * a, a);
 }`;
 
-type Program = { program: WebGLProgram; at: (name: string) => WebGLUniformLocation | null };
-
 /** Draws every paper as a point, and the route a search took through them. */
 export class PaperScene {
   private gl: WebGL2RenderingContext;
   private now: SceneView = { ...START };
   private goal: SceneView = { ...START };
+  private speed: SceneView = { ...START, pitch: 0, zoom: 0 };
+  private liquid: Liquid;
   private points: Program;
   private lines: Program;
   private marks: Program;
@@ -154,17 +172,25 @@ export class PaperScene {
   private markBuffer: WebGLBuffer;
   private marked: number[] = [];
   private hovered = -1;
+  private ringArray: WebGLVertexArrayObject;
+  private ringBuffer: WebGLBuffer;
+  private ringAt: [number, number, number] = [0, 0, 0];
+  private ringSize = 0;
   private colors: Float32Array;
   private dark = true;
   private yaw = 0.1;
   private spin = 0.5;
   private scroll = 0;
+  private scrollTurn = 0;
   private dirty = true;
   private pointer = { x: 0, y: 0 };
   private lean = { x: 0, y: 0 };
+  private wake = { x: 0, y: 0 };
+  private glow = 0;
+  private lastInput = performance.now();
   private started = performance.now();
   private last = this.started;
-  private revealStart = 0;
+  private revealStart = -1e6;
   private frame = 0;
   private observer: ResizeObserver;
 
@@ -174,14 +200,15 @@ export class PaperScene {
     private still: boolean,
     private onFrame?: (scene: PaperScene) => void,
   ) {
-    const gl = canvas.getContext("webgl2", { antialias: true, premultipliedAlpha: true });
+    const gl = canvas.getContext("webgl2", { antialias: false, premultipliedAlpha: true });
     if (!gl) {
       throw new Error("WebGL is not available.");
     }
     this.gl = gl;
-    this.points = this.build(POINT_VERTEX, POINT_FRAGMENT);
-    this.lines = this.build(LINE_VERTEX, LINE_FRAGMENT);
-    this.marks = this.build(MARK_VERTEX, MARK_FRAGMENT);
+    this.liquid = new Liquid(gl);
+    this.points = buildProgram(gl, POINT_VERTEX, POINT_FRAGMENT);
+    this.lines = buildProgram(gl, LINE_VERTEX, LINE_FRAGMENT);
+    this.marks = buildProgram(gl, MARK_VERTEX, MARK_FRAGMENT);
 
     // Upper layers repeat the papers below them, so each copy is its own point.
     const source = new Uint8Array(map.rows);
@@ -222,6 +249,14 @@ export class PaperScene {
     gl.enableVertexAttribArray(0);
     gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 12, 0);
 
+    this.ringArray = gl.createVertexArray();
+    this.ringBuffer = gl.createBuffer();
+    gl.bindVertexArray(this.ringArray);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.ringBuffer);
+    gl.bufferData(gl.ARRAY_BUFFER, 12, gl.DYNAMIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 12, 0);
+
     this.colors = new Float32Array(48 * 3);
     map.fields.forEach((field, index) => {
       const value = parseInt(fieldColor(field).slice(1), 16);
@@ -231,9 +266,9 @@ export class PaperScene {
     this.observer = new ResizeObserver(() => this.resize());
     this.observer.observe(canvas);
     this.resize();
-    if (!still) {
-      window.addEventListener("pointermove", this.follow, { passive: true });
-    }
+    window.addEventListener("pointermove", this.follow, { passive: true });
+    window.addEventListener("keydown", this.stay);
+    document.documentElement.dataset.liquid = "";
     this.frame = requestAnimationFrame(this.draw);
   }
 
@@ -283,6 +318,9 @@ export class PaperScene {
 
   setHover(id: number | null) {
     this.hovered = id === null ? -1 : this.marked.indexOf(id);
+    if (this.hovered >= 0 && this.ringSize < 0.05) {
+      this.ringAt = mapPosition(this.map, this.marked[this.hovered]);
+    }
     this.dirty = true;
   }
 
@@ -293,8 +331,14 @@ export class PaperScene {
     const aspect = this.canvas.width / this.canvas.height;
     const w = 3.4 - Math.sin(this.now.pitch) * y;
     const scale = (this.now.zoom * 2.6) / w;
-    const up = Math.cos(this.now.pitch) * y * scale * Math.min(1, aspect) + this.now.shiftY;
+    const up = Math.cos(this.now.pitch) * y * scale * Math.min(1, aspect) + this.shiftY;
     return ((1 - up) / 2) * this.canvas.clientHeight;
+  }
+
+  /** The camera's height, counting how far an anchored view has scrolled. */
+  private get shiftY() {
+    const scrolled = (window.scrollY * 2) / Math.max(this.canvas.clientHeight, 1);
+    return this.now.shiftY + this.now.anchor * scrolled;
   }
 
   get split() {
@@ -305,9 +349,17 @@ export class PaperScene {
     cancelAnimationFrame(this.frame);
     this.observer.disconnect();
     window.removeEventListener("pointermove", this.follow);
+    window.removeEventListener("keydown", this.stay);
+    this.liquid.destroy();
+    delete document.documentElement.dataset.liquid;
   }
 
+  private stay = () => {
+    this.lastInput = performance.now();
+  };
+
   private follow = (event: PointerEvent) => {
+    this.stay();
     this.pointer = {
       x: event.clientX / window.innerWidth - 0.5,
       y: event.clientY / window.innerHeight - 0.5,
@@ -319,39 +371,86 @@ export class PaperScene {
     const ratio = Math.min(window.devicePixelRatio || 1, 2);
     this.canvas.width = Math.max(1, Math.round(this.canvas.clientWidth * ratio));
     this.canvas.height = Math.max(1, Math.round(this.canvas.clientHeight * ratio));
+    this.liquid.resize(this.canvas.width, this.canvas.height);
   }
 
   private draw = (time: number) => {
     this.frame = requestAnimationFrame(this.draw);
-    const gl = this.gl;
     const elapsed = Math.min((time - this.last) / 1000, 0.1);
     this.last = time;
     const ease = this.still ? 1 : 1 - Math.exp(-elapsed * 6);
     let moving = 0;
-    for (const name of Object.keys(this.now) as (keyof SceneView)[]) {
-      const step = (this.goal[name] - this.now[name]) * ease;
-      this.now[name] += step;
-      moving += Math.abs(step);
+    for (const name of NAMES) {
+      const before = this.now[name];
+      if (this.still) {
+        this.now[name] = this.goal[name];
+      } else {
+        // Builds up speed and lets it go again, so a change of view never jerks.
+        const far = this.goal[name] - before;
+        const rate = 5.2;
+        const push = Math.exp(-rate * elapsed);
+        const drive = this.speed[name] - rate * far;
+        this.now[name] = this.goal[name] + (drive * elapsed - far) * push;
+        this.speed[name] = (this.speed[name] - rate * drive * elapsed) * push;
+      }
+      moving += Math.abs(this.now[name] - before);
     }
     if (!this.still) {
       // The opening spin settles within a few seconds. Then scrolling turns the cloud.
       this.spin *= Math.exp(-elapsed * 0.9);
-      const turn = this.spin * elapsed + (window.scrollY - this.scroll) * 0.0005;
+      const scrolled = window.scrollY - this.scroll;
+      if (scrolled !== 0) {
+        this.lastInput = time;
+        this.dirty = true;
+      }
+      const idle = (time - this.lastInput) / DRIFT_MS;
+      const drift = 0.035 * Math.min(1, Math.max(0, 1 - idle) * 4) * (1 - this.now.split);
+      this.scrollTurn += (scrolled * 0.0005 - this.scrollTurn) * ease;
+      const turn = (this.spin + drift) * elapsed + this.scrollTurn;
       const leanX = (this.pointer.x - this.lean.x) * ease * 0.5;
       const leanY = (this.pointer.y - this.lean.y) * ease * 0.5;
       this.scroll = window.scrollY;
       this.yaw += turn;
       this.lean.x += leanX;
       this.lean.y += leanY;
-      moving += Math.abs(turn) + Math.abs(leanX) + Math.abs(leanY);
+      const wakeX = (this.pointer.x * 2 - this.wake.x) * Math.min(1, ease * 1.6);
+      const wakeY = (-this.pointer.y * 2 - this.wake.y) * Math.min(1, ease * 1.6);
+      this.wake.x += wakeX;
+      this.wake.y += wakeY;
+      // The glow stays while the pointer is around, and dims once it has rested a while.
+      const glows = time - this.lastInput < 4000 ? 1 : 0;
+      const glowed = (glows - this.glow) * Math.min(1, ease * 0.5);
+      this.glow += glowed;
+      moving += Math.abs(turn) + Math.abs(leanX) + Math.abs(leanY) + Math.abs(glowed);
+    }
+    const target = this.hovered >= 0 ? mapPosition(this.map, this.marked[this.hovered]) : null;
+    const grown = ((target ? 1 : 0) - this.ringSize) * (this.still ? 1 : Math.min(1, ease * 2));
+    this.ringSize += grown;
+    moving += Math.abs(grown);
+    if (target) {
+      const slide = this.still ? 1 : Math.min(1, ease * 2);
+      this.ringAt = this.ringAt.map((at, axis) => {
+        moving += Math.abs((target[axis] - at) * slide);
+        return at + (target[axis] - at) * slide;
+      }) as [number, number, number];
     }
     this.onFrame?.(this);
     // Nothing changed, so the last frame still stands and the GPU can rest.
-    const playing = time - this.started < 2000 || time - this.revealStart < 2000;
-    if (moving < 0.0001 && !playing && !this.dirty) {
+    const playing = time - this.started < 2000 || time - this.revealStart < 2500;
+    const idle = (time - this.lastInput) / DRIFT_MS;
+    const awake = Math.min(1, Math.max(0, 1 - idle) * 4);
+    if (moving >= 0.0001 || playing || this.dirty) {
+      this.drawScene(time);
+    } else if (awake === 0) {
       return;
     }
+    this.liquid.draw(this.still ? 0 : elapsed * awake, ease, this.dark);
+  };
+
+  private drawScene(time: number) {
+    const gl = this.gl;
     this.dirty = false;
+    this.liquid.beginScene();
 
     const { width, height } = this.canvas;
     gl.viewport(0, 0, width, height);
@@ -373,6 +472,10 @@ export class PaperScene {
     gl.uniform1f(this.points.at("uGrow"), 0.15 + grow * 0.85);
     gl.uniform1f(this.points.at("uScale"), (this.dark ? 2.1 : 2.3) * ratio * fit * Math.sqrt(this.now.zoom));
     gl.uniform1f(this.points.at("uLight"), this.now.light * grow * (this.dark ? 0.62 : 0.8));
+    gl.uniform2f(this.points.at("uPointer"), this.wake.x, this.wake.y);
+    gl.uniform1f(this.points.at("uGlow"), this.glow);
+    const since = this.still ? 9 : (time - this.revealStart) / 1000;
+    gl.uniform2f(this.points.at("uWave"), since * 1.1, 0.9 * Math.exp(-since * 1.8));
     gl.bindVertexArray(this.pointArray);
     gl.drawArrays(gl.POINTS, 0, this.pointCount);
 
@@ -399,54 +502,29 @@ export class PaperScene {
         gl.uniform1f(this.marks.at("uSize"), 16 * ratio);
         gl.bindVertexArray(this.markArray);
         gl.drawArrays(gl.POINTS, 0, this.marked.length);
-        if (this.hovered >= 0) {
+        if (this.ringSize > 0.02) {
+          gl.bindBuffer(gl.ARRAY_BUFFER, this.ringBuffer);
+          gl.bufferSubData(gl.ARRAY_BUFFER, 0, new Float32Array(this.ringAt));
+          gl.bindVertexArray(this.ringArray);
           gl.uniform1f(this.marks.at("uRing"), 1);
-          gl.uniform1f(this.marks.at("uSize"), 40 * ratio);
-          gl.drawArrays(gl.POINTS, this.hovered, 1);
+          gl.uniform1f(this.marks.at("uPath"), this.now.path * this.ringSize);
+          gl.uniform1f(this.marks.at("uSize"), (92 - 48 * this.ringSize) * ratio);
+          gl.drawArrays(gl.POINTS, 0, 1);
         }
       }
     }
-  };
+    this.liquid.endScene();
+  }
 
   private place(program: Program) {
     const gl = this.gl;
     gl.uniform1f(program.at("uSplit"), this.now.split);
-    gl.uniform1f(program.at("uYaw"), this.yaw + this.lean.x * 0.5);
-    gl.uniform1f(program.at("uPitch"), this.now.pitch + this.lean.y * 0.12 * (1 - this.now.split));
+    gl.uniform1f(program.at("uYaw"), this.yaw + this.lean.x * 0.12);
+    gl.uniform1f(program.at("uPitch"), this.now.pitch + this.lean.y * 0.04 * (1 - this.now.split));
     gl.uniform1f(program.at("uZoom"), this.now.zoom);
     gl.uniform1f(program.at("uAspect"), this.canvas.width / this.canvas.height);
     gl.uniform1f(program.at("uLayers"), this.layers);
-    gl.uniform2f(program.at("uShift"), this.now.shiftX, this.now.shiftY);
-  }
+    gl.uniform2f(program.at("uShift"), this.now.shiftX, this.shiftY);
 
-  private build(vertex: string, fragment: string): Program {
-    const gl = this.gl;
-    const program = gl.createProgram();
-    for (const [type, source] of [
-      [gl.VERTEX_SHADER, vertex],
-      [gl.FRAGMENT_SHADER, fragment],
-    ] as const) {
-      const shader = gl.createShader(type)!;
-      gl.shaderSource(shader, source);
-      gl.compileShader(shader);
-      gl.attachShader(program, shader);
-      if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
-        throw new Error(gl.getShaderInfoLog(shader) ?? "A shader did not compile.");
-      }
-    }
-    gl.linkProgram(program);
-    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-      throw new Error(gl.getProgramInfoLog(program) ?? "A shader did not link.");
-    }
-    const found = new Map<string, WebGLUniformLocation | null>();
-    return {
-      program,
-      at: (name) => {
-        if (!found.has(name)) {
-          found.set(name, gl.getUniformLocation(program, name));
-        }
-        return found.get(name) ?? null;
-      },
-    };
   }
 }

@@ -2,29 +2,20 @@
 
 import { useEffect, useRef, useState } from "react";
 
-import { HOSTED_DEMO_CATALOG, type SearchResponse } from "@/lib/hosted-demo";
+import { HOSTED_DEMO_CATALOG } from "@/lib/hosted-demo";
 import { parsePaperMap, type PaperMap } from "@/lib/paper-map";
 import { PaperScene, type SceneView } from "@/lib/scene";
 import { buildPath } from "@/lib/search-path";
+import { prefersStill } from "@/lib/spring";
+import { useStage } from "@/lib/stage";
 import { loadCatalog } from "@/lib/use-search";
 
 import { useTheme } from "./theme-switch";
 
-type SkyProps = {
-  className: string;
-  /** Where the camera rests on wide screens, and on small ones. */
-  view: SceneView;
-  small: SceneView;
-  response: SearchResponse | null;
-  /** The paper to circle, by its position in the collection. */
-  hovered?: number | null;
-  /** Name each layer with its size. For the view that pulls them apart. */
-  tags?: boolean;
-};
-
-/** Every paper as a point, with the path the last search took. */
-export function Sky({ className, view, small, response, hovered = null, tags = false }: SkyProps) {
+/** Every paper as a point. One cloud lives behind all pages and moves between them. */
+export function Sky() {
   const theme = useTheme();
+  const { view, small, response, hovered } = useStage();
   const canvas = useRef<HTMLCanvasElement>(null);
   const labels = useRef<HTMLDivElement>(null);
   const scene = useRef<PaperScene | null>(null);
@@ -51,16 +42,22 @@ export function Sky({ className, view, small, response, hovered = null, tags = f
     if (!map || !canvas.current) {
       return;
     }
-    const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     let drawing: PaperScene;
     try {
-      drawing = new PaperScene(canvas.current, map, still, (current) => {
-        current.aim(window.innerWidth < 900 ? views.current.small : views.current.view);
-        if (labels.current) {
-          labels.current.style.opacity = String(Math.max(0, current.split * 4 - 3));
-          for (const label of labels.current.children) {
-            const tag = label as HTMLElement;
-            tag.style.transform = `translateY(${current.layerTop(Number(tag.dataset.layer))}px)`;
+      drawing = new PaperScene(canvas.current, map, prefersStill(), (current) => {
+        const goal = window.innerWidth < 900 ? views.current.small : views.current.view;
+        const place = goal.anchor ? document.querySelector("[data-stage]") : null;
+        current.aim(place ? fitTo(place.getBoundingClientRect(), goal) : goal);
+        const tags = labels.current;
+        if (tags) {
+          const shown = Math.min(1, Math.max(0, current.split * 5 - 4));
+          tags.style.opacity = String(shown);
+          tags.style.visibility = shown ? "visible" : "hidden";
+          if (shown) {
+            for (const label of tags.children) {
+              const tag = label as HTMLElement;
+              tag.style.transform = `translateY(${current.layerTop(Number(tag.dataset.layer))}px)`;
+            }
           }
         }
       });
@@ -79,8 +76,11 @@ export function Sky({ className, view, small, response, hovered = null, tags = f
   }, [theme, map]);
 
   useEffect(() => {
-    const found = response?.results.flatMap(({ internalId }) => internalId ?? []) ?? [];
-    scene.current?.setPath(buildPath(response?.trace?.steps ?? [], found), found);
+    if (!response) {
+      return; // The last path fades out with the view instead of vanishing.
+    }
+    const found = response.results.flatMap(({ internalId }) => internalId ?? []);
+    scene.current?.setPath(buildPath(response.trace?.steps ?? [], found), found);
   }, [response, map]);
 
   useEffect(() => {
@@ -88,19 +88,28 @@ export function Sky({ className, view, small, response, hovered = null, tags = f
   }, [hovered]);
 
   return (
-    <div className={className} aria-hidden="true">
+    <div className="sky" aria-hidden="true">
       <canvas ref={canvas} />
-      {tags ? (
-        <div ref={labels} className="layer-tags">
-          {map?.layerSizes.map((size, layer) => (
-            <span key={layer} data-layer={layer}>
-              {size.toLocaleString("en-US")} {size === 1 ? "paper" : "papers"}
-            </span>
-          ))}
-        </div>
-      ) : null}
+      <div ref={labels} className="layer-tags">
+        {map?.layerSizes.map((size, layer) => (
+          <span key={layer} data-layer={layer}>
+            {size.toLocaleString("en-US")} {size === 1 ? "paper" : "papers"}
+          </span>
+        ))}
+      </div>
     </div>
   );
+}
+
+/** Frames the cloud inside a box on the page, which it then scrolls along with. */
+function fitTo(box: DOMRect, view: SceneView): SceneView {
+  const { innerWidth: width, innerHeight: height, scrollY } = window;
+  return {
+    ...view,
+    shiftX: ((box.left + box.width / 2) / width) * 2 - 1 + (view.shiftX * box.width) / width,
+    shiftY: 1 - ((box.top + scrollY + box.height / 2) / height) * 2,
+    zoom: (view.zoom * Math.min(box.width, box.height)) / Math.min(width, height),
+  };
 }
 
 /** The map only fits the collection it was made from. */

@@ -22,6 +22,9 @@
   --s7: 160px;
   --edge: max(clamp(20px, 5vw, 80px), calc((100% - 1400px) / 2));
   --ease: cubic-bezier(0.16, 1, 0.3, 1);
+  --press: cubic-bezier(0.34, 1.7, 0.5, 1);
+  --flow: rgb(255 255 255 / 0.09);
+  --rim: rgb(255 255 255 / 0.95);
   color-scheme: dark;
 }
 
@@ -39,6 +42,8 @@
   --thumb: rgb(255 255 255 / 0.62);
   --track: rgb(0 0 0 / 0.16);
   --problem: #a32210;
+  --flow: rgb(0 0 0 / 0.055);
+  --rim: rgb(0 0 0 / 0.4);
   color-scheme: light;
 }
 
@@ -90,6 +95,11 @@ ul {
   list-style: none;
 }
 
+::selection {
+  color: var(--ground);
+  background: var(--ink);
+}
+
 p,
 li {
   text-wrap: pretty;
@@ -126,8 +136,7 @@ h1 {
   pointer-events: none;
 }
 
-.sky canvas,
-.stack canvas {
+.sky canvas {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -136,8 +145,9 @@ h1 {
 
 .layer-tags {
   position: absolute;
-  inset: 0;
+  inset: 0 var(--edge);
   opacity: 0;
+  visibility: hidden;
 }
 
 .layer-tags span {
@@ -164,7 +174,63 @@ main {
   background: var(--glass);
   box-shadow: var(--glass-edge), var(--glass-drop);
   -webkit-backdrop-filter: blur(14px) saturate(1.5);
-  backdrop-filter: blur(14px) saturate(1.5);
+  backdrop-filter: var(--bend, blur(14px) saturate(1.5));
+}
+
+/* The canvas draws this glass as liquid. Once the page scrolls, words pass
+   under it too, and those only the browser can bend. */
+[data-liquid] .lens {
+  background: none;
+  box-shadow: none;
+}
+
+[data-liquid] .glass.lens {
+  box-shadow: var(--glass-drop);
+}
+
+[data-liquid]:not([data-scrolled]) .glass.lens {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+[data-liquid][data-scrolled] .glass.lens {
+  background: var(--veil);
+  box-shadow: var(--glass-edge), var(--glass-drop);
+}
+
+/* The rim catches the light, brightest nearest the pointer. */
+.glass::after {
+  position: absolute;
+  inset: 0;
+  padding: 1.5px;
+  border-radius: inherit;
+  background: radial-gradient(
+    150px circle at var(--light-x, -200px) var(--light-y, -200px),
+    var(--rim),
+    transparent
+  );
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  content: "";
+  pointer-events: none;
+}
+
+/* The droplet that flows between things you can pick */
+
+.flow {
+  position: absolute;
+  z-index: -1;
+  top: 0;
+  left: 0;
+  border-radius: 18px;
+  background: var(--flow);
+  box-shadow: inset 0 1px 0 var(--flow), inset 0 0 12px var(--flow);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 160ms;
+}
+
+.flow[data-on="true"] {
+  opacity: 1;
 }
 
 .glass-lens {
@@ -194,6 +260,11 @@ main {
   justify-content: center;
   padding: 0 20px;
   pointer-events: none;
+  transition: transform 520ms var(--ease);
+}
+
+[data-reading] .bar:not(:focus-within) {
+  transform: translateY(-120px);
 }
 
 .bar-glass {
@@ -202,7 +273,6 @@ main {
   gap: var(--s2);
   height: 56px;
   padding: 0 11px 0 var(--s3);
-  background: var(--veil);
   pointer-events: auto;
 }
 
@@ -214,6 +284,8 @@ main {
 }
 
 .bar nav {
+  position: relative;
+  z-index: 0;
   display: flex;
   font-size: 15px;
 }
@@ -226,7 +298,7 @@ main {
   border-radius: 18px;
   color: var(--ink-2);
   text-decoration: none;
-  transition: color 160ms, background-color 160ms;
+  transition: color 160ms;
 }
 
 .bar nav a:hover {
@@ -235,7 +307,6 @@ main {
 
 .bar nav a[aria-current] {
   color: var(--ink);
-  background: var(--line);
 }
 
 .theme-switch {
@@ -268,14 +339,37 @@ main {
   left: 2px;
   width: 36px;
   height: 30px;
-  transition: transform 420ms var(--ease);
+  transform: translateX(calc(28px * var(--at, 0))) scale(calc(1 + var(--stretch, 0)), calc(1 - var(--stretch, 0) * 0.6));
 }
 
-.theme-switch[aria-checked="true"] .theme-thumb {
-  transform: translateX(28px);
+/* The search box. In the results it stays at hand, and papers bend as they pass under it. */
+
+/* Papers dim before they slide out above the box. */
+.found form::before {
+  position: absolute;
+  z-index: -1;
+  inset: -96px -16px 8px;
+  background: linear-gradient(var(--ground) 70%, transparent);
+  content: "";
+  pointer-events: none;
+  opacity: 0;
 }
 
-/* The search box */
+[data-scrolled] .found form::before {
+  opacity: 1;
+}
+
+.found form {
+  position: sticky;
+  z-index: 5;
+  top: 88px;
+  transition: top 520ms var(--ease);
+}
+
+[data-reading] .found form {
+  top: var(--s2);
+}
+
 
 .ask {
   display: flex;
@@ -284,11 +378,12 @@ main {
   max-width: 640px;
   height: 64px;
   padding: 0 var(--s1) 0 26px;
+  transition: box-shadow 300ms;
 }
 
-.ask:focus-within {
-  outline: 2px solid var(--ink);
-  outline-offset: 3px;
+.ask:focus-within,
+[data-liquid] .glass.ask:focus-within {
+  box-shadow: var(--glass-edge), var(--glass-drop), 0 0 0 2px var(--ink);
 }
 
 .ask input {
@@ -320,11 +415,12 @@ main {
   background: var(--ink);
   border-radius: 24px;
   font-weight: 500;
-  transition: transform 260ms var(--ease);
+  transition: transform 420ms var(--press);
 }
 
 .ask button:active {
-  transform: scale(0.96);
+  transform: scale(0.93);
+  transition-duration: 90ms;
 }
 
 /* Home */
@@ -335,7 +431,7 @@ main {
   justify-content: center;
 }
 
-.home h1 {
+.passing h1 {
   font-size: clamp(56px, min(9vw, 17svh), 136px);
   letter-spacing: -0.055em;
   line-height: 0.96;
@@ -348,12 +444,32 @@ main {
   font-size: 20px;
 }
 
+/* Words that make way when a search begins, and return after it. */
+.passing {
+  transition: opacity 420ms var(--ease), filter 420ms var(--ease), transform 420ms var(--ease),
+    visibility 0s;
+}
+
+.passing[data-away] {
+  position: absolute;
+  opacity: 0;
+  filter: blur(10px);
+  transform: translateY(-28px);
+  visibility: hidden;
+  transition-duration: 260ms, 260ms, 260ms, 0s;
+  transition-delay: 0s, 0s, 0s, 260ms;
+}
+
 .examples {
-  margin-top: var(--s2);
+  position: relative;
+  z-index: 0;
+  width: fit-content;
+  margin: var(--s2) 0 0 -14px;
 }
 
 .examples button {
   height: 40px;
+  padding: 0 14px;
   color: var(--ink-2);
   font-size: 16px;
   text-align: left;
@@ -443,7 +559,21 @@ main {
   color: var(--problem);
 }
 
+.rows {
+  position: relative;
+  z-index: 0;
+}
+
+/* Reaches past the text on both sides, so the words keep their edge. */
+.rows .flow {
+  box-sizing: content-box;
+  margin-left: -16px;
+  padding-right: 32px;
+  border-radius: 20px;
+}
+
 .found li {
+  animation: arrive 620ms calc(var(--turn) * 38ms) var(--ease) backwards;
   border-bottom: 1px solid var(--line);
 }
 
@@ -465,12 +595,6 @@ main {
   font-weight: 500;
   line-height: 1.35;
   text-wrap: balance;
-}
-
-.found summary:hover .paper-title {
-  text-decoration: underline;
-  text-decoration-thickness: 1px;
-  text-underline-offset: 4px;
 }
 
 .paper-match {
@@ -522,6 +646,25 @@ main {
 
 details[open] .paper-toggle {
   transform: rotate(180deg);
+}
+
+/* Opening a paper unrolls it, where the browser can animate to a natural height. */
+@supports (interpolate-size: allow-keywords) {
+  .found details {
+    interpolate-size: allow-keywords;
+  }
+
+  .found details::details-content {
+    height: 0;
+    overflow: clip;
+    opacity: 0;
+    transition: height 420ms var(--ease), opacity 300ms, content-visibility 420ms allow-discrete;
+  }
+
+  .found details[open]::details-content {
+    height: auto;
+    opacity: 1;
+  }
 }
 
 .found details p {
@@ -603,10 +746,15 @@ details[open] .paper-toggle {
   left: calc((100% - 54px) * var(--at));
   width: 54px;
   height: 34px;
-  transition: transform 360ms var(--ease);
+  transform: scale(calc(1 + var(--stretch, 0)), calc(1 - var(--stretch, 0) * 0.6));
 }
 
-.slider-body input:active ~ .slider-thumb {
+/* Held, the thumb swells like a drop under a finger. */
+.slider-thumb .glass {
+  transition: transform 420ms var(--press);
+}
+
+.slider-body input:active ~ .slider-thumb .glass {
   transform: scale(1.16, 1.24);
 }
 
@@ -710,9 +858,25 @@ details[open] .paper-toggle {
 }
 
 .stack {
-  position: relative;
   align-self: stretch;
   min-height: 480px;
+}
+
+/* Numbers whose digits roll */
+
+.count-reels {
+  user-select: none;
+  display: inline-flex;
+}
+
+.count-digit {
+  height: 1em;
+  overflow: clip;
+}
+
+.count-digit > span {
+  display: grid;
+  transition: transform 700ms var(--ease);
 }
 
 /* Code */
@@ -755,11 +919,7 @@ details[open] .paper-toggle {
   width: 96px;
   height: 36px;
   pointer-events: none;
-  transition: transform 420ms var(--ease);
-}
-
-.tabs[data-at="1"] .tabs-thumb {
-  transform: translateX(96px);
+  transform: translateX(calc(96px * var(--at, 0))) scale(calc(1 + var(--stretch, 0)), calc(1 - var(--stretch, 0) * 0.6));
 }
 
 .use-code {
@@ -784,8 +944,18 @@ details[open] .paper-toggle {
   border-radius: 20px;
 }
 
+.use-code pre {
+  transition: opacity 320ms var(--ease), filter 320ms var(--ease), transform 420ms var(--ease);
+}
+
 .use-code pre[inert] {
-  visibility: hidden;
+  opacity: 0;
+  filter: blur(6px);
+  transform: translateX(16px);
+}
+
+.use-code pre[inert]:first-child {
+  transform: translateX(-16px);
 }
 
 .use-code code {
@@ -805,6 +975,79 @@ footer a {
 
 footer a:hover {
   color: var(--ink);
+}
+
+/* Arriving and leaving */
+
+@keyframes arrive {
+  from {
+    opacity: 0;
+    filter: blur(8px);
+    transform: translateY(18px);
+  }
+}
+
+@keyframes fade {
+  from {
+    opacity: 0;
+  }
+}
+
+.home .line,
+.home .lede,
+.home .examples li,
+.how h1 .line,
+.steps li,
+.how-words > :not(h1, ol),
+.code > * {
+  animation: arrive 760ms calc(var(--turn, 0) * 60ms) var(--ease) backwards;
+}
+
+.line:nth-child(2),
+.code > :nth-child(2) {
+  --turn: 1;
+}
+
+.lede,
+.steps li:nth-child(1),
+.code > :nth-child(3) {
+  --turn: 2;
+}
+
+.examples li:nth-child(1),
+.steps li:nth-child(2) {
+  --turn: 3;
+}
+
+.examples li:nth-child(2),
+.steps li:nth-child(3) {
+  --turn: 4;
+}
+
+.examples li:nth-child(3),
+.how-words > :not(h1, ol) {
+  --turn: 5;
+}
+
+/* Waits for the headline to clear. */
+.found-tools,
+.found-rows {
+  animation: fade 360ms 180ms var(--ease) backwards;
+}
+
+main {
+  transition: opacity 130ms ease-out, transform 130ms ease-out;
+}
+
+[data-leaving] main {
+  opacity: 0;
+  transform: translateY(-8px);
+}
+
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
 }
 
 @media (max-width: 899px) {
@@ -828,7 +1071,7 @@ footer a:hover {
     justify-content: flex-end;
   }
 
-  .home h1 {
+  .passing h1 {
     font-size: clamp(56px, 16vw, 112px);
   }
 
@@ -884,10 +1127,18 @@ footer a:hover {
   }
 }
 
+/* Without movement, things still fade, so a change is never missed. */
 @media (prefers-reduced-motion: reduce) {
   *,
   ::before,
-  ::after {
-    transition-duration: 0.01ms !important;
+  ::after,
+  ::details-content {
+    animation-name: none !important;
+    transition-property: opacity, color !important;
+    transition-delay: 0s !important;
+  }
+
+  main {
+    animation: fade 200ms !important;
   }
 }

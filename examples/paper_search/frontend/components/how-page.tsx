@@ -3,10 +3,11 @@
 import { useSearchParams } from "next/navigation";
 import { useRef, useState } from "react";
 
-import { Sky } from "@/components/sky";
+import { Count } from "@/components/count";
 import { Slider } from "@/components/slider";
 import type { SceneView } from "@/lib/scene";
 import { DEPTH } from "@/lib/search";
+import { useSetStage } from "@/lib/stage";
 import { useSearch } from "@/lib/use-search";
 
 const STEPS = [
@@ -16,7 +17,7 @@ const STEPS = [
 ];
 const DEPTH_STEPS = 60;
 const STACK: SceneView = {
-  shiftX: -0.08, shiftY: 0, zoom: 1, pitch: 0.45, split: 1, light: 1, path: 1,
+  shiftX: -0.08, shiftY: 0, zoom: 1, pitch: 0.45, split: 1, light: 1, path: 1, anchor: 1,
 };
 const STACK_SMALL: SceneView = { ...STACK, shiftX: -0.16, zoom: 0.95 };
 
@@ -27,6 +28,7 @@ export function HowPage() {
   const wait = useRef(0);
   const { catalog, response, saved, error } = useSearch(`?${params.toString()}`, depth);
   const live = response && !saved ? response : null;
+  useSetStage(STACK, STACK_SMALL, live);
   const filtered = live !== null && Object.keys(live.filters).length > 0;
   const compared = live?.trace?.compared;
 
@@ -41,9 +43,9 @@ export function HowPage() {
     <main className="how">
       <div className="how-words">
         <h1>
-          <span className="line">{(catalog?.records ?? 100_000).toLocaleString("en-US")} papers.</span>{" "}
+          <span className="line"><Count value={catalog?.records ?? 100_000} /> papers.</span>{" "}
           <span className="line">
-            {compared === undefined ? "A few hundred" : compared.toLocaleString("en-US")} checked.
+            {compared === undefined ? "A few" : <Count value={compared} />} checked.
           </span>
         </h1>
         <ol className="steps">
@@ -73,7 +75,7 @@ export function HowPage() {
           <p className="how-query">Start wick to see the path of a real search.</p>
         ) : null}
       </div>
-      <Sky className="stack" view={STACK} small={STACK_SMALL} response={live} tags />
+      <div className="stack" data-stage aria-hidden="true" />
     </main>
   );
 }
