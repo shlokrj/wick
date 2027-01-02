@@ -25,6 +25,8 @@ type GlassProps = {
   blur?: number;
   /** Bend each color separately. Turn off over see-through surfaces. */
   fringe?: boolean;
+  /** Never wobbles when pressed. */
+  still?: boolean;
 };
 
 const lit = new Set<HTMLElement>();
@@ -57,6 +59,7 @@ export function Glass({
   bend = 46,
   blur = 2,
   fringe = true,
+  still = false,
 }: GlassProps) {
   const id = `glass-${useId().replace(/[^a-z0-9]/gi, "")}`;
   const ref = useRef<HTMLDivElement>(null);
@@ -99,7 +102,7 @@ export function Glass({
   // A touch sends a wobble through the glass: the edge bends more, then settles.
   useEffect(() => {
     const element = ref.current;
-    if (!element || !lens || prefersStill()) {
+    if (!element || !lens || still || prefersStill()) {
       return;
     }
     const wobble = new Spring(1, 260, 11);
@@ -121,7 +124,7 @@ export function Glass({
       element.removeEventListener("pointerdown", press);
       element.removeEventListener("focusin", press);
     };
-  }, [lens, bend]);
+  }, [lens, bend, still]);
 
   return (
     <div

@@ -24,15 +24,12 @@
   --ease: cubic-bezier(0.16, 1, 0.3, 1);
   --press: cubic-bezier(0.34, 1.7, 0.5, 1);
   --flow: rgb(255 255 255 / 0.08);
-  --drop: 0.11;
-  --rim-top: rgb(255 255 255 / 0.6);
-  --rim-side: rgb(255 255 255 / 0.2);
-  --drop-glow: drop-shadow(0 0 9px rgb(255 255 255 / 0.2));
+  --drop: rgb(255 255 255 / 0.1);
+  --drop-edge: inset 0 1px 0 rgb(255 255 255 / 0.34), inset 0 0 0 1px rgb(255 255 255 / 0.1);
   --pink: #ff4fa0;
   --blue: #3f86ff;
   --green: #2fe08c;
-  --light: 0.8;
-  --bar-drop: none;
+  --light: 0.34;
   --rim: rgb(255 255 255 / 0.95);
   color-scheme: dark;
 }
@@ -52,12 +49,9 @@
   --track: rgb(0 0 0 / 0.16);
   --problem: #a32210;
   --flow: rgb(0 0 0 / 0.045);
-  --drop: 0.94;
-  --rim-top: rgb(0 0 0 / 0.1);
-  --rim-side: rgb(0 0 0 / 0.1);
-  --drop-glow: drop-shadow(0 0 0.5px rgb(0 0 0 / 0.3)) drop-shadow(0 3px 5px rgb(0 0 0 / 0.12));
-  --light: 0.55;
-  --bar-drop: 0 6px 24px rgb(0 0 0 / 0.07);
+  --drop: rgb(255 255 255 / 0.85);
+  --drop-edge: inset 0 0 0 1px rgb(0 0 0 / 0.05), 0 2px 8px rgb(0 0 0 / 0.08);
+  --light: 0.26;
   --rim: rgb(0 0 0 / 0.14);
   color-scheme: light;
 }
@@ -225,133 +219,10 @@ main {
   opacity: 1;
 }
 
-/* In the bar two drops join into one. Their filter paints them, so they only give the shape. */
-.goo {
-  position: absolute;
-  z-index: -1;
-  inset: 0;
-  pointer-events: none;
-}
-
-.goo .flow,
-.flow-trail {
-  background: #fff;
-}
-
-.flow-trail {
-  position: absolute;
-  top: 0;
-  left: 0;
-  border-radius: 18px;
-  opacity: 0;
-  transition: opacity 160ms;
-}
-
-.flow[data-on="true"] ~ .flow-trail {
-  opacity: 1;
-}
-
-.goo-body {
-  flood-color: #fff;
-  flood-opacity: var(--drop);
-}
-
-/* Clear water with light under it */
-
-.water {
-  position: relative;
-}
-
-.water > .water-glass {
-  position: absolute;
-  z-index: -1;
-  inset: -10px;
-  box-shadow: none;
-  clip-path: inset(10px round 28px);
-}
-
-.water-glass::after {
-  content: none;
-}
-
-.water::before {
-  position: absolute;
-  z-index: -2;
-  inset: 0;
-  border-radius: 28px;
-  box-shadow: var(--bar-drop);
-  content: "";
-}
-
-.water-rim {
-  position: absolute;
-  z-index: -1;
-  inset: -10px;
-  width: calc(100% + 20px);
-  height: calc(100% + 20px);
-  pointer-events: none;
-}
-
-.water-rim path {
-  fill: none;
-  stroke-width: 1.25;
-}
-
-.water-rim .rim-color {
-  stroke-width: 2;
-}
-
-.rim-top {
-  stop-color: var(--rim-top);
-}
-
-.rim-side {
-  stop-color: var(--rim-side);
-}
-
-.rim-shine {
-  stop-color: var(--rim);
-}
-
-.water-light {
-  position: absolute;
-  z-index: -2;
-  top: 100%;
-  left: 0;
-  opacity: var(--light);
-  pointer-events: none;
-}
-
-.water-light > span {
-  position: absolute;
-  top: -46px;
-  left: -150px;
-  width: 300px;
-  height: 92px;
-  /* Falls off like real light, so the colors blend with no edges. */
-  background: radial-gradient(
-    closest-side,
-    var(--color),
-    color-mix(in srgb, var(--color) 72%, transparent) 22%,
-    color-mix(in srgb, var(--color) 34%, transparent) 46%,
-    color-mix(in srgb, var(--color) 9%, transparent) 74%,
-    transparent
-  );
-}
-
-.pink {
-  --color: var(--pink);
-  stop-color: var(--pink);
-}
-
-.blue {
-  --color: var(--blue);
-  stop-color: var(--blue);
-}
-
-.green {
-  --color: var(--green);
-  stop-color: var(--green);
+/* In the bar it is a clear piece of glass. */
+.bar .flow {
+  background: var(--drop);
+  box-shadow: var(--drop-edge);
 }
 
 .glass-lens {
@@ -388,12 +259,17 @@ main {
   transform: translateY(-120px);
 }
 
+.bar-hold {
+  position: relative;
+}
+
 .bar-glass {
   display: flex;
   align-items: center;
   gap: var(--s2);
   height: 56px;
   padding: 0 11px 0 var(--s3);
+  box-shadow: var(--glass-edge), 0 4px 20px rgb(0 0 0 / 0.07);
   pointer-events: auto;
 }
 
@@ -589,17 +465,26 @@ form {
   max-width: 640px;
 }
 
-/* The same light comes up under the search box while it is in use. */
+/* A hint of color under the bar, and under the search box while it is in use. */
+.bar-light,
 form::after {
   position: absolute;
   z-index: -1;
-  inset: 55% 4% auto;
-  height: 64px;
-  background: linear-gradient(90deg, var(--pink), var(--blue) 50%, var(--green));
-  mask-image: radial-gradient(closest-side, #000, rgb(0 0 0 / 0.5) 35%, rgb(0 0 0 / 0.12) 70%, transparent);
+  background: linear-gradient(90deg, var(--pink) 12%, var(--blue) 50%, var(--green) 88%);
+  mask-image: radial-gradient(closest-side, #000, rgb(0 0 0 / 0.6) 40%, rgb(0 0 0 / 0.16) 74%, transparent);
+  opacity: var(--light);
+  pointer-events: none;
+}
+
+.bar-light {
+  inset: 24px -16px -24px;
+}
+
+form::after {
+  inset: 50% 2% auto;
+  height: 60px;
   content: "";
   opacity: 0;
-  pointer-events: none;
   transition: opacity 500ms var(--ease);
 }
 
@@ -1287,6 +1172,10 @@ main {
 @media (max-width: 899px) {
   main {
     padding: 88px var(--edge) var(--s1);
+  }
+
+  .bar-hold {
+    width: 100%;
   }
 
   .bar-glass {
