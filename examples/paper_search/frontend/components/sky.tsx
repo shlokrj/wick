@@ -2,8 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 
-import { HOSTED_DEMO_CATALOG } from "@/lib/hosted-demo";
 import { parsePaperMap, type PaperMap } from "@/lib/paper-map";
+import { RECORDED } from "@/lib/recorded";
 import { PaperScene, type SceneView } from "@/lib/scene";
 import { buildPath } from "@/lib/search-path";
 import { prefersStill } from "@/lib/spring";
@@ -15,11 +15,11 @@ import { useTheme } from "./theme-switch";
 /** Every paper as a point. One cloud lives behind all pages and moves between them. */
 export function Sky() {
   const theme = useTheme();
-  const { view, small, response, hovered } = useStage();
+  const { view, small, wide, response, hovered } = useStage();
   const canvas = useRef<HTMLCanvasElement>(null);
   const labels = useRef<HTMLDivElement>(null);
   const scene = useRef<PaperScene | null>(null);
-  const views = useRef({ view, small });
+  const views = useRef({ view, small, wide });
   const [map, setMap] = useState<PaperMap | null>(null);
 
   useEffect(() => {
@@ -35,8 +35,8 @@ export function Sky() {
   }, []);
 
   useEffect(() => {
-    views.current = { view, small };
-  }, [view, small]);
+    views.current = { view, small, wide };
+  }, [view, small, wide]);
 
   useEffect(() => {
     if (!map || !canvas.current) {
@@ -45,7 +45,7 @@ export function Sky() {
     let drawing: PaperScene;
     try {
       drawing = new PaperScene(canvas.current, map, prefersStill(), (current) => {
-        const goal = window.innerWidth < 900 ? views.current.small : views.current.view;
+        const goal = window.innerWidth < views.current.wide ? views.current.small : views.current.view;
         const place = goal.anchor ? document.querySelector("[data-stage]") : null;
         current.aim(place ? fitTo(place.getBoundingClientRect(), goal) : goal);
         const tags = labels.current;
@@ -79,8 +79,8 @@ export function Sky() {
     if (!response) {
       return; // The last path fades out with the view instead of vanishing.
     }
-    const found = response.results.flatMap(({ internalId }) => internalId ?? []);
-    scene.current?.setPath(buildPath(response.trace?.steps ?? [], found), found);
+    const { found, trace } = response;
+    scene.current?.setPath(buildPath(trace?.steps ?? [], found), found);
   }, [response, map]);
 
   useEffect(() => {
@@ -124,7 +124,7 @@ async function loadMap(): Promise<PaperMap | null> {
       return null;
     }
     const map = parsePaperMap(await rows.arrayBuffer(), (await fields.json()) as string[]);
-    return map.count === (catalog ?? HOSTED_DEMO_CATALOG).records ? map : null;
+    return map.count === (catalog ?? RECORDED).records ? map : null;
   } catch {
     return null;
   }

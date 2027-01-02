@@ -38,7 +38,7 @@ export function SearchPage() {
   const address = `?${params.toString()}`;
   const [attempt, setAttempt] = useState(0);
   const [hovered, setHovered] = useState<number | null>(null);
-  const { catalog, response, saved, error, loading } = useSearch(
+  const { catalog, demo, records, response, error, loading } = useSearch(
     asked ? address : null,
     undefined,
     attempt,
@@ -49,6 +49,7 @@ export function SearchPage() {
     asked ? FOUND_SMALL : HOME_SMALL,
     asked ? response : null,
     asked ? hovered : null,
+    asked ? 1180 : 900, // Beside the results, the cloud needs more room.
   );
   const main = useRef<HTMLElement>(null);
   const list = useRef<HTMLOListElement>(null);
@@ -94,40 +95,40 @@ export function SearchPage() {
         </h1>
         <p className="lede">Find the research papers closest to your idea.</p>
       </div>
-      <Ask query={query} onAsk={ask} />
+      <Ask query={query} demo={demo} onAsk={ask} />
 
       {asked ? (
         <section aria-label="Results">
           <div className="found-tools">
             <p role="status">
-              {saved
-                ? "Live search is off. This is a saved search."
-                : error
-                  ? "Search failed"
-                  : response
-                    ? `${count} ${count === 1 ? "paper" : "papers"} in ${response.timing.wickMs.toFixed(2)} ms`
-                    : "Searching…"}
+              {error
+                ? "Search failed"
+                : loading && !response
+                  ? "Searching…"
+                  : `${count} ${count === 1 ? "paper" : "papers"}${response ? ` in ${response.timing.wickMs.toFixed(2)} ms` : ""}`}
+              {demo && response ? <span className="tag">Recorded</span> : null}
             </p>
-            {saved
-              ? null
-              : filters.map(({ key, ...filter }) => (
-                  <Choice
-                    key={key}
-                    {...filter}
-                    value={params.get(key) ?? ""}
-                    onChange={(value) => change(key, value)}
-                  />
-                ))}
+            {filters.map(({ key, ...filter }) => (
+              <Choice
+                key={key}
+                {...filter}
+                value={params.get(key) ?? ""}
+                onChange={(value) => change(key, value)}
+              />
+            ))}
           </div>
           <div className="found-rows" data-loading={loading || undefined} aria-busy={loading}>
-            {saved ? <p className="saved-query">Results for “{response?.query}”</p> : null}
             {error ? (
               <p className="problem" role="alert">
-                {error} Check that wick and the embedding service are running, then search again.
+                {error} Try the search again.
               </p>
             ) : null}
-            {response && count === 0 ? (
-              <p className="problem">No papers match. Clear the filters or use broader words.</p>
+            {!loading && !error && count === 0 ? (
+              <p className="problem">
+                {demo
+                  ? "The demo has no search like that. Type in the box to see what it has."
+                  : "No papers match. Clear the filters or use broader words."}
+              </p>
             ) : null}
             <div className="rows">
               <Flow watch={response} />
@@ -143,9 +144,9 @@ export function SearchPage() {
               </ol>
             </div>
           </div>
-          {response && !saved ? (
+          {response ? (
             <div className="found-more">
-              {count > 0 && count < MOST && params.get("count") !== String(MOST) ? (
+              {!demo && count > 0 && count < MOST && params.get("count") !== String(MOST) ? (
                 <button type="button" onClick={() => change("count", String(MOST))}>
                   Show more
                 </button>
@@ -165,6 +166,11 @@ export function SearchPage() {
           ))}
         </ul>
       </div>
+      {demo && !asked ? (
+        <p className="demo-note">
+          This is a demo: recorded searches of {records.toLocaleString("en-US")} arXiv papers.
+        </p>
+      ) : null}
     </main>
   );
 }

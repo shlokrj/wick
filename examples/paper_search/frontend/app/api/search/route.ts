@@ -87,6 +87,7 @@ export async function POST(request: Request) {
         similarity: Math.max(-1, Math.min(1, 1 - result.distance)),
         metadata: result.metadata,
       })),
+      found: wick.results.map((result) => result.internal_id),
       model: embedding.model,
       dimensions: embedding.dimensions,
       trace: wick.trace

@@ -2,6 +2,9 @@ import { DEFAULT_CATALOG } from "./catalog";
 
 export const DEMO_QUERY = DEFAULT_CATALOG.defaultQuery;
 
+/** The stops on the depth slider. The demo has a recording of each. */
+export const DEPTHS = [8, 16, 32, 64, 128, 256, 512];
+
 /** How many candidates the engine keeps while searching (ef_search). */
 export const DEPTH = { min: 8, max: 512, initial: 64 } as const;
 

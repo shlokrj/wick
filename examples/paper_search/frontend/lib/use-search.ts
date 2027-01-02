@@ -3,22 +3,24 @@
 import { useEffect, useState } from "react";
 
 import type { CorpusCatalog } from "./catalog";
-import { HOSTED_DEMO_RESPONSE, type SearchResponse } from "./hosted-demo";
+import { loadRecorded, RECORDED } from "./recorded";
 import { DEPTH } from "./search";
 import { parseSearchParams } from "./search-state";
+import type { SearchResponse } from "./types";
 
-type Found = {
-  key: string;
-  response: SearchResponse | null;
-  /** True when live search is off and the response is the saved one. */
-  saved: boolean;
-  error: string;
-};
+type Found = { key: string; response: SearchResponse | null; error: string };
+
+/** The public site has no engine behind it, so it does not look for one. */
+const ALWAYS_DEMO = process.env.NEXT_PUBLIC_DEMO === "1";
+const DEFAULT_QUESTION = "How do language models retrieve and reason over scientific knowledge?";
 
 let catalogReply: Promise<CorpusCatalog | null> | null = null;
 
-/** The live collection, or null when the services are not running. */
+/** The live collection, or null when this page is a demo. */
 export async function loadCatalog(): Promise<CorpusCatalog | null> {
+  if (ALWAYS_DEMO) {
+    return null;
+  }
   catalogReply ??= fetchCatalog();
   const catalog = await catalogReply;
   if (!catalog) {
@@ -30,42 +32,48 @@ export async function loadCatalog(): Promise<CorpusCatalog | null> {
 /** Runs the search in the address. Pass null to wait. Changing `attempt` runs it again. */
 export function useSearch(params: string | null, depth: number = DEPTH.initial, attempt = 0) {
   const [catalog, setCatalog] = useState<CorpusCatalog | null>(null);
+  const [demo, setDemo] = useState(ALWAYS_DEMO);
   const [found, setFound] = useState<Found | null>(null);
   const key = params === null ? null : `${params} ${depth} ${attempt}`;
 
   useEffect(() => {
-    if (params === null || key === null) {
-      return;
-    }
     const stop = new AbortController();
-    async function run(address: string, id: string) {
+    async function run() {
       const active = await loadCatalog();
       if (stop.signal.aborted) {
         return;
       }
-      if (!active) {
-        setFound({ key: id, response: HOSTED_DEMO_RESPONSE, saved: true, error: "" });
+      setCatalog(active);
+      setDemo(!active);
+      if (params === null || key === null) {
         return;
       }
-      setCatalog(active);
       try {
-        const response = await search(address, active, depth, stop.signal);
-        setFound({ key: id, response, saved: false, error: "" });
+        const response = active
+          ? await search(params, active, depth, stop.signal)
+          : await loadRecorded(
+              new URLSearchParams(params).get("q")?.trim() || DEFAULT_QUESTION,
+              depth,
+              stop.signal,
+            );
+        setFound({ key, response, error: "" });
       } catch (reason) {
         if (!stop.signal.aborted) {
           const error = reason instanceof Error ? reason.message : "The search did not finish.";
-          setFound({ key: id, response: null, saved: false, error });
+          setFound({ key, response: null, error });
         }
       }
     }
-    void run(params, key);
+    void run();
     return () => stop.abort();
   }, [params, depth, key]);
 
   return {
     catalog,
+    /** True when results are recorded rather than live. */
+    demo,
+    records: catalog?.records ?? RECORDED.records,
     response: found?.response ?? null,
-    saved: found?.saved ?? false,
     error: found?.error ?? "",
     loading: key !== null && found?.key !== key,
   };

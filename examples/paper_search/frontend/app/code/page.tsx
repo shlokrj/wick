@@ -12,7 +12,12 @@ export default function Page() {
     <main className="code">
       <SetCodeStage />
       <h1>Search from code</h1>
-      <p className="lede">With wick and the embedding service running on your computer.</p>
+      <p className="lede">
+        <a href="https://github.com/shlokrj/wick/tree/main/examples/paper_search#readme">
+          Set up wick
+        </a>{" "}
+        on your computer, then run this.
+      </p>
       <UseIt query="Robots that grasp new objects" topK={RESULT_COUNTS[0]} depth={DEPTH.initial} />
     </main>
   );

@@ -42,8 +42,11 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
         <TopBar />
         {children}
         <footer>
-          Papers from <a href="https://arxiv.org/">arXiv</a>. Made by{" "}
-          <a href="https://shlok.fyi/">shlok.fyi</a>
+          <span>
+            Papers from <a href="https://arxiv.org/">arXiv</a>. Made by{" "}
+            <a href="https://shlok.fyi/">shlok.fyi</a>
+          </span>
+          <a href="https://github.com/shlokrj/wick">GitHub</a>
         </footer>
       </body>
     </html>

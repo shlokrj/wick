@@ -199,8 +199,23 @@ The interface has three pages:
 
 The search and its filters live in the page address, so a copied link restores
 them and Back and Forward work. The time beside the results is wick's own
-reported search time. When wick or the embedding service is not running, the
-page shows one saved search and says so.
+reported search time.
+
+### Demo mode
+
+Without wick or the embedding service, the page becomes a demo. It offers 95
+questions whose results, search paths and times were recorded from a real
+search of the 100,000-paper collection, and it says they are recorded. The
+public site always runs this way. To see it locally:
+
+```console
+cd frontend
+NEXT_PUBLIC_DEMO=1 npm run dev
+```
+
+A Vercel build is a demo unless `WICK_URL` is set. To record the searches again,
+start the full local search, then run `node scripts/record-demo.mjs` in
+`frontend`. The questions are listed in that script.
 
 ## Components
 

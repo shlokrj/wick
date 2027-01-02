@@ -3,7 +3,7 @@
 import type { CSSProperties } from "react";
 
 import { fieldColor, fieldName } from "@/lib/fields";
-import type { SearchResult } from "@/lib/hosted-demo";
+import type { SearchResult } from "@/lib/types";
 
 export function Paper({
   result,
