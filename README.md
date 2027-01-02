@@ -62,6 +62,15 @@ latency in a Next.js interface.
 See [the paper-search guide](examples/paper_search/README.md) for the one-command
 Docker workflow and native setup.
 
+## What's next
+
+1. **Query planning for filters.** Index metadata, then choose between an exact
+   scan and HNSW from how many records match. Today a narrow filter makes the
+   graph search widen until it finds enough matches.
+2. **Atomic batches.** An option to insert a whole batch or none of it, through
+   failures and restarts.
+3. **Faster distance calculations**, measured before and after with recall.
+
 ## Benchmarks
 
 wick includes a process-level benchmark harness that runs exact and HNSW
