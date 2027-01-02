@@ -9,7 +9,7 @@ import { createLoop, prefersStill, Spring } from "@/lib/spring";
  * is quicker than its back, so it stretches on the way and settles on arrival.
  * With nothing under the pointer it rests on the current item, or fades.
  */
-export function Flow({ watch, liquid = false }: { watch?: unknown; liquid?: boolean }) {
+export function Flow({ watch }: { watch?: unknown }) {
   const drop = useRef<HTMLSpanElement>(null);
   const sync = useRef(() => {});
 
@@ -80,7 +80,7 @@ export function Flow({ watch, liquid = false }: { watch?: unknown; liquid?: bool
       shown = next !== null;
     }
 
-    const resting = () => parent.querySelector<HTMLElement>("[data-flow][aria-current]");
+    const resting = () => parent.querySelector<HTMLElement>("[data-flow][aria-current], [data-flow][aria-selected=true]");
     const find = (target: EventTarget | null) =>
       target instanceof Element ? target.closest<HTMLElement>("[data-flow]") : null;
     const over = (event: PointerEvent) => {
@@ -116,5 +116,5 @@ export function Flow({ watch, liquid = false }: { watch?: unknown; liquid?: bool
 
   useEffect(() => sync.current(), [watch]);
 
-  return <span ref={drop} className={liquid ? "flow lens" : "flow"} data-on="false" aria-hidden="true" />;
+  return <span ref={drop} className="flow" data-on="false" aria-hidden="true" />;
 }

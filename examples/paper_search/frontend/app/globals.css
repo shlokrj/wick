@@ -23,7 +23,11 @@
   --edge: max(clamp(20px, 5vw, 80px), calc((100% - 1400px) / 2));
   --ease: cubic-bezier(0.16, 1, 0.3, 1);
   --press: cubic-bezier(0.34, 1.7, 0.5, 1);
-  --flow: rgb(255 255 255 / 0.09);
+  --flow: rgb(255 255 255 / 0.08);
+  --drop: rgb(255 255 255 / 0.1);
+  --drop-glow: inset 0 1px 0 rgb(255 255 255 / 0.4), inset 0 0 0 1px rgb(255 255 255 / 0.12),
+    0 0 22px rgb(255 255 255 / 0.22);
+  --bar-glow: 0 0 44px rgb(255 255 255 / 0.09);
   --rim: rgb(255 255 255 / 0.95);
   color-scheme: dark;
 }
@@ -42,7 +46,10 @@
   --thumb: rgb(255 255 255 / 0.62);
   --track: rgb(0 0 0 / 0.16);
   --problem: #a32210;
-  --flow: rgb(0 0 0 / 0.055);
+  --flow: rgb(0 0 0 / 0.045);
+  --drop: rgb(255 255 255 / 0.9);
+  --drop-glow: inset 0 0 0 1px rgb(0 0 0 / 0.05), 0 3px 14px rgb(0 0 0 / 0.13);
+  --bar-glow: 0 0 44px rgb(0 0 0 / 0.06);
   --rim: rgb(0 0 0 / 0.14);
   color-scheme: light;
 }
@@ -177,42 +184,6 @@ main {
   backdrop-filter: var(--bend, blur(14px) saturate(1.5));
 }
 
-/* The canvas draws this glass as liquid. Once the page scrolls, words pass
-   under it too, and the browser blurs those. */
-.glass-paint {
-  position: absolute;
-  z-index: -1;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  border-radius: inherit;
-}
-
-.glass.lens {
-  isolation: isolate;
-}
-
-[data-liquid] .lens {
-  background: none;
-  box-shadow: none;
-}
-
-[data-liquid] .glass.lens {
-  box-shadow: var(--glass-drop);
-}
-
-[data-liquid]:not([data-scrolled]) .glass.lens {
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-}
-
-[data-liquid][data-scrolled] .glass.lens {
-  -webkit-backdrop-filter: blur(16px);
-  backdrop-filter: blur(16px);
-  background: var(--veil);
-  box-shadow: var(--glass-edge), var(--glass-drop);
-}
-
 /* The rim catches the light, brightest nearest the pointer. */
 .glass::after {
   position: absolute;
@@ -237,7 +208,6 @@ main {
   left: 0;
   border-radius: 18px;
   background: var(--flow);
-  box-shadow: inset 0 1px 0 var(--flow), inset 0 0 12px var(--flow);
   opacity: 0;
   pointer-events: none;
   transition: opacity 160ms;
@@ -245,6 +215,12 @@ main {
 
 .flow[data-on="true"] {
   opacity: 1;
+}
+
+/* In the bar it is a clear drop that glows. */
+.bar .flow {
+  background: var(--drop);
+  box-shadow: var(--drop-glow);
 }
 
 .glass-lens {
@@ -287,6 +263,7 @@ main {
   gap: var(--s2);
   height: 56px;
   padding: 0 11px 0 var(--s3);
+  box-shadow: var(--glass-edge), var(--bar-glow), var(--glass-drop);
   pointer-events: auto;
 }
 
@@ -440,6 +417,48 @@ main {
   transition-duration: 90ms;
 }
 
+/* Recorded searches to pick from, in the demo */
+
+.choices {
+  position: absolute;
+  z-index: 6;
+  top: calc(100% + var(--s1));
+  right: 0;
+  left: 0;
+  padding: var(--s1);
+  border-radius: 26px;
+  background: color-mix(in srgb, var(--ground) 82%, transparent);
+  box-shadow: var(--glass-edge), var(--glass-drop);
+  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(18px);
+  animation: arrive 260ms var(--ease);
+}
+
+/* The list takes the place of the examples. */
+form:has(.choices) ~ .examples,
+form:has(.choices) ~ .demo-note {
+  visibility: hidden;
+}
+
+.choices li {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 8px 18px;
+  cursor: pointer;
+}
+
+.choices p {
+  padding: 10px 18px;
+  color: var(--ink-2);
+}
+
+form {
+  position: relative;
+  z-index: 5;
+  max-width: 640px;
+}
+
 /* Home */
 
 .home {
@@ -497,6 +516,12 @@ main {
   color: var(--ink);
 }
 
+.demo-note {
+  margin-top: var(--s4);
+  color: var(--ink-2);
+  font-size: 15px;
+}
+
 /* Results */
 
 .found form,
@@ -520,15 +545,18 @@ main {
   margin-right: auto;
 }
 
+.tag {
+  margin-left: var(--s1);
+  padding: 3px 9px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  font-size: 13px;
+}
+
 .found-rows {
   position: relative;
   margin-top: var(--s1);
   border-top: 1px solid var(--line);
-}
-
-.saved-query {
-  padding: 20px 0;
-  border-bottom: 1px solid var(--line);
 }
 
 .found-more {
@@ -980,6 +1008,10 @@ details[open] .paper-toggle {
 }
 
 footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 var(--s3);
   padding: var(--s3) var(--edge);
   color: var(--ink-2);
   font-size: 15px;
@@ -1067,6 +1099,15 @@ main {
   mix-blend-mode: normal;
 }
 
+/* Results have the page to themselves until the papers fit beside them. */
+@media (max-width: 1179px) {
+  .found form,
+  .found .ask,
+  .found section {
+    max-width: none;
+  }
+}
+
 @media (max-width: 899px) {
   main {
     padding: 96px var(--edge) var(--s3);
@@ -1108,11 +1149,6 @@ main {
 
   .examples button {
     height: 44px;
-  }
-
-  .found form,
-  .found section {
-    max-width: none;
   }
 
   .how {

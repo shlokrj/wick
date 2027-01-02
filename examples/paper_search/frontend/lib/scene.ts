@@ -1,6 +1,5 @@
 import { fieldColor } from "./fields";
 import { buildProgram, type Program } from "./gl";
-import { Liquid } from "./liquid";
 import { MAP_STRIDE, mapPosition, type PaperMap } from "./paper-map";
 import type { PathSegment } from "./search-path";
 
@@ -111,7 +110,7 @@ void main() {
   vec2 dir = (pb - pa) * uScreen;
   float len = length(dir);
   vec2 normal = len > 0.001 ? vec2(-dir.y, dir.x) / len : vec2(0.0);
-  float width = mix(0.8, 2.0, aInfo.y) * uRatio;
+  float width = mix(0.6, 1.4, aInfo.y) * uRatio;
   gl_Position = vec4(mix(pa, pb, along) + normal * side * width / uScreen, 0.0, 1.0);
   vInfo = vec2(shown, aInfo.y);
   vHead = exp(-max(uReveal - aInfo.x, 0.0) * 26.0);
@@ -159,7 +158,6 @@ export class PaperScene {
   private now: SceneView = { ...START };
   private goal: SceneView = { ...START };
   private speed: SceneView = { ...START, pitch: 0, zoom: 0 };
-  private liquid: Liquid;
   private points: Program;
   private lines: Program;
   private marks: Program;
@@ -200,12 +198,11 @@ export class PaperScene {
     private still: boolean,
     private onFrame?: (scene: PaperScene) => void,
   ) {
-    const gl = canvas.getContext("webgl2", { antialias: false, premultipliedAlpha: true });
+    const gl = canvas.getContext("webgl2", { antialias: true, premultipliedAlpha: true });
     if (!gl) {
       throw new Error("WebGL is not available.");
     }
     this.gl = gl;
-    this.liquid = new Liquid(gl);
     this.points = buildProgram(gl, POINT_VERTEX, POINT_FRAGMENT);
     this.lines = buildProgram(gl, LINE_VERTEX, LINE_FRAGMENT);
     this.marks = buildProgram(gl, MARK_VERTEX, MARK_FRAGMENT);
@@ -267,8 +264,6 @@ export class PaperScene {
     this.observer.observe(canvas);
     this.resize();
     window.addEventListener("pointermove", this.follow, { passive: true });
-    window.addEventListener("keydown", this.stay);
-    document.documentElement.dataset.liquid = "";
     this.frame = requestAnimationFrame(this.draw);
   }
 
@@ -349,17 +344,10 @@ export class PaperScene {
     cancelAnimationFrame(this.frame);
     this.observer.disconnect();
     window.removeEventListener("pointermove", this.follow);
-    window.removeEventListener("keydown", this.stay);
-    this.liquid.destroy();
-    delete document.documentElement.dataset.liquid;
   }
 
-  private stay = () => {
-    this.lastInput = performance.now();
-  };
-
   private follow = (event: PointerEvent) => {
-    this.stay();
+    this.lastInput = performance.now();
     this.pointer = {
       x: event.clientX / window.innerWidth - 0.5,
       y: event.clientY / window.innerHeight - 0.5,
@@ -371,7 +359,6 @@ export class PaperScene {
     const ratio = Math.min(window.devicePixelRatio || 1, 2);
     this.canvas.width = Math.max(1, Math.round(this.canvas.clientWidth * ratio));
     this.canvas.height = Math.max(1, Math.round(this.canvas.clientHeight * ratio));
-    this.liquid.resize(this.canvas.width, this.canvas.height);
   }
 
   private draw = (time: number) => {
@@ -437,20 +424,14 @@ export class PaperScene {
     this.onFrame?.(this);
     // Nothing changed, so the last frame still stands and the GPU can rest.
     const playing = time - this.started < 2000 || time - this.revealStart < 2500;
-    const idle = (time - this.lastInput) / DRIFT_MS;
-    const awake = Math.min(1, Math.max(0, 1 - idle) * 4);
     if (moving >= 0.0001 || playing || this.dirty) {
       this.drawScene(time);
-    } else if (awake === 0) {
-      return;
     }
-    this.liquid.draw(this.still ? 0 : elapsed * awake, ease, this.dark);
   };
 
   private drawScene(time: number) {
     const gl = this.gl;
     this.dirty = false;
-    this.liquid.beginScene();
 
     const { width, height } = this.canvas;
     gl.viewport(0, 0, width, height);
@@ -499,7 +480,7 @@ export class PaperScene {
         gl.uniform3f(this.marks.at("uInk"), ink, ink, ink);
         gl.uniform1f(this.marks.at("uPath"), this.now.path);
         gl.uniform1f(this.marks.at("uRing"), 0);
-        gl.uniform1f(this.marks.at("uSize"), 16 * ratio);
+        gl.uniform1f(this.marks.at("uSize"), 13 * ratio);
         gl.bindVertexArray(this.markArray);
         gl.drawArrays(gl.POINTS, 0, this.marked.length);
         if (this.ringSize > 0.02) {
@@ -508,12 +489,11 @@ export class PaperScene {
           gl.bindVertexArray(this.ringArray);
           gl.uniform1f(this.marks.at("uRing"), 1);
           gl.uniform1f(this.marks.at("uPath"), this.now.path * this.ringSize);
-          gl.uniform1f(this.marks.at("uSize"), (92 - 48 * this.ringSize) * ratio);
+          gl.uniform1f(this.marks.at("uSize"), (64 - 32 * this.ringSize) * ratio);
           gl.drawArrays(gl.POINTS, 0, 1);
         }
       }
     }
-    this.liquid.endScene();
   }
 
   private place(program: Program) {

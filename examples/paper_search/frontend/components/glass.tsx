@@ -25,8 +25,6 @@ type GlassProps = {
   blur?: number;
   /** Bend each color separately. Turn off over see-through surfaces. */
   fringe?: boolean;
-  /** Drawn by the canvas as liquid. For glass that floats over the papers. */
-  liquid?: boolean;
 };
 
 const lit = new Set<HTMLElement>();
@@ -59,7 +57,6 @@ export function Glass({
   bend = 46,
   blur = 2,
   fringe = true,
-  liquid = false,
 }: GlassProps) {
   const id = `glass-${useId().replace(/[^a-z0-9]/gi, "")}`;
   const ref = useRef<HTMLDivElement>(null);
@@ -129,10 +126,9 @@ export function Glass({
   return (
     <div
       ref={ref}
-      className={`glass ${liquid ? "lens " : ""}${className}`}
+      className={`glass ${className}`}
       style={{ ...style, borderRadius: radius, ...(lens ? { "--bend": `url(#${id})` } : {}) } as CSSProperties}
     >
-      {liquid ? <canvas className="glass-paint" aria-hidden="true" /> : null}
       {lens ? (
         <svg className="glass-lens" aria-hidden="true">
           <filter
