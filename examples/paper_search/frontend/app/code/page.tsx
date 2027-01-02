@@ -11,13 +11,17 @@ export default function Page() {
   return (
     <main className="code">
       <SetCodeStage />
-      <h1>Search from code</h1>
-      <p className="lede">
-        <a href="https://github.com/shlokrj/wick/tree/main/examples/paper_search#readme">
-          Set up wick
-        </a>{" "}
-        on your computer, then run this.
-      </p>
+      <div className="code-words">
+        <h1>
+          <span className="line">Search</span> <span className="line">from code.</span>
+        </h1>
+        <p className="lede">
+          <a href="https://github.com/shlokrj/wick/tree/main/examples/paper_search#readme">
+            Set up wick
+          </a>{" "}
+          on your computer, then run this.
+        </p>
+      </div>
       <UseIt query="Robots that grasp new objects" topK={RESULT_COUNTS[0]} depth={DEPTH.initial} />
     </main>
   );

@@ -24,10 +24,15 @@
   --ease: cubic-bezier(0.16, 1, 0.3, 1);
   --press: cubic-bezier(0.34, 1.7, 0.5, 1);
   --flow: rgb(255 255 255 / 0.08);
-  --drop: rgb(255 255 255 / 0.1);
-  --drop-glow: inset 0 1px 0 rgb(255 255 255 / 0.4), inset 0 0 0 1px rgb(255 255 255 / 0.12),
-    0 0 22px rgb(255 255 255 / 0.22);
-  --bar-glow: 0 0 44px rgb(255 255 255 / 0.09);
+  --drop: 0.11;
+  --rim-top: rgb(255 255 255 / 0.6);
+  --rim-side: rgb(255 255 255 / 0.2);
+  --drop-glow: drop-shadow(0 0 9px rgb(255 255 255 / 0.2));
+  --pink: #ff4fa0;
+  --blue: #3f86ff;
+  --green: #2fe08c;
+  --light: 0.8;
+  --bar-drop: none;
   --rim: rgb(255 255 255 / 0.95);
   color-scheme: dark;
 }
@@ -47,9 +52,12 @@
   --track: rgb(0 0 0 / 0.16);
   --problem: #a32210;
   --flow: rgb(0 0 0 / 0.045);
-  --drop: rgb(255 255 255 / 0.9);
-  --drop-glow: inset 0 0 0 1px rgb(0 0 0 / 0.05), 0 3px 14px rgb(0 0 0 / 0.13);
-  --bar-glow: 0 0 44px rgb(0 0 0 / 0.06);
+  --drop: 0.94;
+  --rim-top: rgb(0 0 0 / 0.1);
+  --rim-side: rgb(0 0 0 / 0.1);
+  --drop-glow: drop-shadow(0 0 0.5px rgb(0 0 0 / 0.3)) drop-shadow(0 3px 5px rgb(0 0 0 / 0.12));
+  --light: 0.55;
+  --bar-drop: 0 6px 24px rgb(0 0 0 / 0.07);
   --rim: rgb(0 0 0 / 0.14);
   color-scheme: light;
 }
@@ -171,7 +179,7 @@ h1 {
 main {
   flex: 1;
   width: 100%;
-  padding: 112px var(--edge) var(--s5);
+  padding: clamp(88px, 12svh, 112px) var(--edge) var(--s2);
 }
 
 /* Glass */
@@ -217,10 +225,133 @@ main {
   opacity: 1;
 }
 
-/* In the bar it is a clear drop that glows. */
-.bar .flow {
-  background: var(--drop);
-  box-shadow: var(--drop-glow);
+/* In the bar two drops join into one. Their filter paints them, so they only give the shape. */
+.goo {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  pointer-events: none;
+}
+
+.goo .flow,
+.flow-trail {
+  background: #fff;
+}
+
+.flow-trail {
+  position: absolute;
+  top: 0;
+  left: 0;
+  border-radius: 18px;
+  opacity: 0;
+  transition: opacity 160ms;
+}
+
+.flow[data-on="true"] ~ .flow-trail {
+  opacity: 1;
+}
+
+.goo-body {
+  flood-color: #fff;
+  flood-opacity: var(--drop);
+}
+
+/* Clear water with light under it */
+
+.water {
+  position: relative;
+}
+
+.water > .water-glass {
+  position: absolute;
+  z-index: -1;
+  inset: -10px;
+  box-shadow: none;
+  clip-path: inset(10px round 28px);
+}
+
+.water-glass::after {
+  content: none;
+}
+
+.water::before {
+  position: absolute;
+  z-index: -2;
+  inset: 0;
+  border-radius: 28px;
+  box-shadow: var(--bar-drop);
+  content: "";
+}
+
+.water-rim {
+  position: absolute;
+  z-index: -1;
+  inset: -10px;
+  width: calc(100% + 20px);
+  height: calc(100% + 20px);
+  pointer-events: none;
+}
+
+.water-rim path {
+  fill: none;
+  stroke-width: 1.25;
+}
+
+.water-rim .rim-color {
+  stroke-width: 2;
+}
+
+.rim-top {
+  stop-color: var(--rim-top);
+}
+
+.rim-side {
+  stop-color: var(--rim-side);
+}
+
+.rim-shine {
+  stop-color: var(--rim);
+}
+
+.water-light {
+  position: absolute;
+  z-index: -2;
+  top: 100%;
+  left: 0;
+  opacity: var(--light);
+  pointer-events: none;
+}
+
+.water-light > span {
+  position: absolute;
+  top: -46px;
+  left: -150px;
+  width: 300px;
+  height: 92px;
+  /* Falls off like real light, so the colors blend with no edges. */
+  background: radial-gradient(
+    closest-side,
+    var(--color),
+    color-mix(in srgb, var(--color) 72%, transparent) 22%,
+    color-mix(in srgb, var(--color) 34%, transparent) 46%,
+    color-mix(in srgb, var(--color) 9%, transparent) 74%,
+    transparent
+  );
+}
+
+.pink {
+  --color: var(--pink);
+  stop-color: var(--pink);
+}
+
+.blue {
+  --color: var(--blue);
+  stop-color: var(--blue);
+}
+
+.green {
+  --color: var(--green);
+  stop-color: var(--green);
 }
 
 .glass-lens {
@@ -263,7 +394,6 @@ main {
   gap: var(--s2);
   height: 56px;
   padding: 0 11px 0 var(--s3);
-  box-shadow: var(--glass-edge), var(--bar-glow), var(--glass-drop);
   pointer-events: auto;
 }
 
@@ -459,6 +589,24 @@ form {
   max-width: 640px;
 }
 
+/* The same light comes up under the search box while it is in use. */
+form::after {
+  position: absolute;
+  z-index: -1;
+  inset: 55% 4% auto;
+  height: 64px;
+  background: linear-gradient(90deg, var(--pink), var(--blue) 50%, var(--green));
+  mask-image: radial-gradient(closest-side, #000, rgb(0 0 0 / 0.5) 35%, rgb(0 0 0 / 0.12) 70%, transparent);
+  content: "";
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 500ms var(--ease);
+}
+
+form:focus-within::after {
+  opacity: var(--light);
+}
+
 /* Home */
 
 .home {
@@ -468,14 +616,14 @@ form {
 }
 
 .passing h1 {
-  font-size: clamp(56px, min(9vw, 17svh), 136px);
+  font-size: clamp(48px, min(9vw, 19svh - 40px), 136px);
   letter-spacing: -0.055em;
   line-height: 0.96;
   white-space: nowrap;
 }
 
 .lede {
-  margin: var(--s4) 0;
+  margin: clamp(12px, 3.6svh, 40px) 0;
   color: var(--ink-2);
   font-size: 20px;
 }
@@ -517,12 +665,17 @@ form {
 }
 
 .demo-note {
-  margin-top: var(--s4);
+  margin-top: clamp(8px, 2.6svh, 32px);
   color: var(--ink-2);
   font-size: 15px;
 }
 
 /* Results */
+
+/* Clear of the light under the bar. */
+main.found {
+  padding-top: 120px;
+}
 
 .found form,
 .found section {
@@ -874,6 +1027,10 @@ details[open] .paper-toggle {
   gap: var(--s5);
 }
 
+.how .slider + * {
+  margin-top: clamp(12px, 2.6svh, 24px);
+}
+
 .how h1 {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -886,8 +1043,8 @@ details[open] .paper-toggle {
 
 .steps {
   display: grid;
-  gap: var(--s2);
-  margin: var(--s4) 0;
+  gap: clamp(8px, 1.8svh, 16px);
+  margin: clamp(16px, 4svh, 40px) 0;
   padding-left: 1.3em;
   list-style: decimal;
 }
@@ -904,7 +1061,7 @@ details[open] .paper-toggle {
 
 .stack {
   align-self: stretch;
-  min-height: 480px;
+  min-height: 320px;
 }
 
 /* Numbers whose digits roll */
@@ -924,12 +1081,28 @@ details[open] .paper-toggle {
   transition: transform 700ms var(--ease);
 }
 
-/* Code */
+/* Code. The page is one screen, and long code scrolls inside its own box. */
+
+body:has(.code) {
+  height: 100svh;
+  min-height: 480px;
+}
+
+.code {
+  display: grid;
+  grid-template-columns: minmax(0, 400px) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  align-items: center;
+  gap: var(--s5);
+  min-height: 0;
+}
 
 .use {
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: var(--s2);
-  max-width: 860px;
+  max-height: 100%;
+  min-height: 0;
 }
 
 .use-tools {
@@ -970,18 +1143,22 @@ details[open] .paper-toggle {
 .use-code {
   display: grid;
   min-width: 0;
+  min-height: 0;
   overflow: hidden;
-  border: 1px solid var(--line);
-  border-radius: 20px;
-  background: var(--ground);
+  border-radius: 24px;
+  background: color-mix(in srgb, var(--ground) 72%, transparent);
+  box-shadow: var(--glass-edge), var(--glass-drop);
+  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(18px);
 }
 
 .use-code pre {
   grid-area: 1 / 1;
   min-width: 0;
-  padding: var(--s4);
-  overflow-x: auto;
-  font: 400 15px/1.65 var(--font-mono), ui-monospace, monospace;
+  min-height: 0;
+  padding: clamp(16px, 3svh, 32px);
+  overflow: auto;
+  font: 400 clamp(12.5px, 1.8svh, 15px)/1.6 var(--font-mono), ui-monospace, monospace;
 }
 
 .use-code pre:focus-visible {
@@ -1012,7 +1189,7 @@ footer {
   flex-wrap: wrap;
   justify-content: space-between;
   gap: 0 var(--s3);
-  padding: var(--s3) var(--edge);
+  padding: var(--s1) var(--edge) var(--s2);
   color: var(--ink-2);
   font-size: 15px;
 }
@@ -1052,14 +1229,13 @@ footer a:hover {
   animation: arrive 760ms calc(var(--turn, 0) * 60ms) var(--ease) backwards;
 }
 
-.line:nth-child(2),
-.code > :nth-child(2) {
+.line:nth-child(2) {
   --turn: 1;
 }
 
 .lede,
 .steps li:nth-child(1),
-.code > :nth-child(3) {
+.code > :nth-child(2) {
   --turn: 2;
 }
 
@@ -1110,7 +1286,7 @@ main {
 
 @media (max-width: 899px) {
   main {
-    padding: 96px var(--edge) var(--s3);
+    padding: 88px var(--edge) var(--s1);
   }
 
   .bar-glass {
@@ -1130,11 +1306,11 @@ main {
   }
 
   .passing h1 {
-    font-size: clamp(56px, 16vw, 112px);
+    font-size: clamp(52px, min(16vw, 12svh), 112px);
   }
 
   .lede {
-    margin: var(--s2) 0 var(--s3);
+    margin: clamp(8px, 1.8svh, 16px) 0 clamp(12px, 2.6svh, 24px);
     font-size: 17px;
   }
 
@@ -1158,6 +1334,13 @@ main {
 
   .stack {
     min-height: 60svh;
+  }
+
+  .code {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    align-items: start;
+    gap: var(--s1);
   }
 
   .use-code pre {

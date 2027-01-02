@@ -4,9 +4,9 @@ import { usePathname } from "next/navigation";
 import { useEffect, useLayoutEffect } from "react";
 
 import { Flow } from "./flow";
-import { Glass } from "./glass";
 import { GoLink } from "./go-link";
 import { ThemeSwitch } from "./theme-switch";
+import { Water } from "./water";
 
 const PAGES = [
   { href: "/how", name: "How it works" },
@@ -44,10 +44,10 @@ export function TopBar() {
 
   return (
     <header className="bar">
-      <Glass className="bar-glass" radius={28} bezel={20} bend={58} blur={5}>
+      <Water className="bar-glass">
         <GoLink className="name" href="/" translate="no">wick</GoLink>
         <nav aria-label="Main">
-          <Flow watch={path} />
+          <Flow watch={path} liquid />
           {PAGES.map(({ href, name }) => (
             <GoLink key={href} href={href} data-flow aria-current={path === href ? "page" : undefined}>
               {name}
@@ -55,7 +55,7 @@ export function TopBar() {
           ))}
         </nav>
         <ThemeSwitch />
-      </Glass>
+      </Water>
     </header>
   );
 }
